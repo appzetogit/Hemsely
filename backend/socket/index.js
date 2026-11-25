@@ -157,6 +157,19 @@ export const emitToUser = (userId, event, payload) => {
   io.to(userRoom(userId)).emit(event, payload);
 };
 
+// Pushes the latest premium flags to the user's open app sessions so admin edits apply instantly.
+export const emitPremiumUpdate = (user) => {
+  if (!user) return;
+  emitToUser(String(user._id), 'user:premium_updated', {
+    isPremium: user.isPremium,
+    premiumExpiry: user.premiumExpiry,
+    isSuperPremium: user.isSuperPremium,
+    isSuperUser: user.isSuperUser,
+    isSuperSubscriber: user.isSuperSubscriber,
+    boostCount: user.boostCount,
+  });
+};
+
 // Force-closes any live sockets a user has open, so a ban takes effect immediately
 // instead of waiting for their token to expire or for them to reconnect.
 export const disconnectUser = (userId) => {

@@ -6,7 +6,7 @@ import { releaseFromQueue, getQueueAdminSnapshot } from '../utils/queueService.j
 import { escapeRegex } from '../utils/regexUtils.js';
 import { stripAllHtml } from '../utils/sanitize.js';
 import { cascadeDeleteUserData } from '../utils/userCleanup.js';
-import { disconnectUser } from '../socket/index.js';
+import { disconnectUser, emitPremiumUpdate } from '../socket/index.js';
 
 // @desc Get paginated users for moderation
 // @route GET /api/admin/users
@@ -224,6 +224,7 @@ export const updateUserByAdmin = asyncHandler(async (req, res) => {
   }
 
   await user.save();
+  if (isPremium !== undefined) emitPremiumUpdate(user);
 
   await logAdminAction({
     adminId: req.admin.id,
@@ -407,6 +408,7 @@ export const setUserStatus = asyncHandler(async (req, res) => {
   if (isSuperSubscriber !== undefined && updates.isSuperSubscriber === undefined) updates.isSuperSubscriber = !!isSuperSubscriber;
 
   const updatedUser = await User.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
+  emitPremiumUpdate(updatedUser);
 
   if (updates.isSuperPremium || updates.isSuperUser || updates.isSuperSubscriber) {
     await releaseFromQueue(updatedUser._id);

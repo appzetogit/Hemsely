@@ -6,6 +6,7 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { logAdminAction } from '../utils/auditLog.js';
 import { releaseFromQueue } from '../utils/queueService.js';
 import { getOrCreateConfig } from './appConfigController.js';
+import { emitPremiumUpdate } from '../socket/index.js';
 
 // @desc List all plans
 // @route GET /api/admin/subscriptions/plans or /api/subscriptions/plans
@@ -172,6 +173,7 @@ export const setUserPremium = asyncHandler(async (req, res) => {
     await releaseFromQueue(user._id);
     user = await User.findById(user._id);
   }
+  emitPremiumUpdate(user);
 
   await logAdminAction({
     adminId: req.admin.id,

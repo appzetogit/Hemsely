@@ -95,18 +95,14 @@ export const activateBoost = asyncHandler(async (req, res, next) => {
     return res.status(404).json({ success: false, message: 'User not found' });
   }
 
-  const isPremiumUser = Boolean(user.isPremium || user.isSuperPremium || user.isSuperUser || user.isSuperSubscriber);
+  // Premium is not unlimited: the purchase grants +1 boost credit, after that it's credits only
   const availableBoosts = Number(user.boostCount) || 0;
 
-  if (availableBoosts < 1 && !isPremiumUser) {
+  if (availableBoosts < 1) {
     return res.status(400).json({ success: false, message: 'No boost credits available. Please purchase a boost or upgrade to Premium.' });
   }
 
-  if (availableBoosts > 0) {
-    user.boostCount = availableBoosts - 1;
-  } else if (isPremiumUser) {
-    user.boostCount = 0;
-  }
+  user.boostCount = availableBoosts - 1;
 
   // Always activate a fresh 40-minute countdown window from right now
   user.boostUntil = new Date(Date.now() + 40 * 60 * 1000);
@@ -253,6 +249,11 @@ export const updateUserProfile = asyncHandler(async (req, res, next) => {
   if (updates.firstName || req.body.gender || req.body.interests) {
     updates.isProfileComplete = true;
   }
+
+  // Removing every photo invalidates face verification; user must re-verify after uploading again
+  const picAfter = updates.profilePicture !== undefined ? updates.profilePicture : user.profilePicture;
+  const galleryAfter = updates.galleryImages !== undefined ? updates.galleryImages : user.galleryImages;
+  if (!picAfter && !(galleryAfter || []).length) Object.assign(updates, RESET_VERIFICATION);
 
   const wasProfileComplete = user.isProfileComplete;
 
@@ -554,6 +555,7 @@ export const deleteGalleryImage = asyncHandler(async (req, res, next) => {
   user.galleryImages = user.galleryImages.filter(
     (image) => image._id.toString() !== req.params.imageId
   );
+  if (!user.profilePicture && !user.galleryImages.length) Object.assign(user, RESET_VERIFICATION);
 
   await user.save();
 
@@ -563,6 +565,8 @@ export const deleteGalleryImage = asyncHandler(async (req, res, next) => {
     user,
   });
 });
+
+const RESET_VERIFICATION = { isVerified: false, selfieStatus: 'not_submitted', selfiePhoto: null };
 
 // @desc Get discovery feed
 // @route GET /api/users/discovery/feed
