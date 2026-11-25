@@ -5,6 +5,7 @@ import {
   getEntitlements,
   getConfiguredProducts,
   handlePubSubWebhook,
+  cancelSubscription,
 } from '../controllers/googlePlayController.js';
 import { protect } from '../middleware/auth.js';
 import { apiRateLimiter } from '../middleware/rateLimiter.js';
@@ -19,5 +20,6 @@ router.post('/webhook', handlePubSubWebhook);
 router.post('/verify-subscription', protect, apiRateLimiter, verifySubscription);
 router.post('/verify-purchase', protect, apiRateLimiter, verifyPurchase);
 router.get('/entitlement', protect, apiRateLimiter, getEntitlements);
+router.post('/cancel-subscription', protect, apiRateLimiter, cancelSubscription);
 
 export default router;

@@ -6,6 +6,8 @@ import { validateEmail, validatePhoneNumber, validatePassword } from '../utils/v
 import smsIndiaHubService from '../utils/smsService.js';
 import { getOrCreateConfig } from './appConfigController.js';
 import { generateOtpCode, getOtpExpiry, isOtpValid, isDefaultOtpPhone } from '../utils/otpService.js';
+import { getAuth } from 'firebase-admin/auth';
+import { ensureFirebaseAdminApp } from '../config/firebaseAdminInit.js';
 
 // @desc Send OTP to phone number
 // @route POST /api/auth/send-otp
@@ -34,7 +36,7 @@ export const sendOTP = asyncHandler(async (req, res, next) => {
     $or: [
       { phoneNumber: normalizedPhone },
       { phoneNumber: last10Digits },
-      { phoneNumber: { $regex: last10Digits + '$' } }
+      { phoneNumber: { $regex: '^(\\+?91)?' + last10Digits + '$' } }
     ]
   });
 
@@ -78,7 +80,7 @@ export const sendOTP = asyncHandler(async (req, res, next) => {
           $or: [
             { phoneNumber: normalizedPhone },
             { phoneNumber: last10Digits },
-            { phoneNumber: { $regex: last10Digits + '$' } }
+            { phoneNumber: { $regex: '^(\\+?91)?' + last10Digits + '$' } }
           ]
         });
         if (user) {
@@ -155,7 +157,7 @@ export const verifyOTP = asyncHandler(async (req, res, next) => {
     $or: [
       { phoneNumber: normalizedPhone },
       { phoneNumber: last10Digits },
-      { phoneNumber: { $regex: last10Digits + '$' } }
+      { phoneNumber: { $regex: '^(\\+?91)?' + last10Digits + '$' } }
     ]
   });
 
@@ -187,6 +189,92 @@ export const verifyOTP = asyncHandler(async (req, res, next) => {
   user.otpExpires = null;
   user.lastSeen = new Date();
 
+  const isProfileComplete = Boolean(user.isProfileComplete && user.firstName);
+  user.isProfileComplete = isProfileComplete;
+  await user.save({ validateModifiedOnly: true });
+
+  const token = generateToken(user._id, 'user');
+  const refreshToken = generateRefreshToken(user._id);
+  setCookie(res, token, refreshToken);
+
+  res.status(200).json({
+    success: true,
+    message: isProfileComplete ? 'Logged in successfully' : 'OTP verified. Please complete your profile',
+    token,
+    refreshToken,
+    isNewUser: !user.firstName,
+    isProfileComplete,
+    user: {
+      id: user._id,
+      _id: user._id,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      phoneNumber: user.phoneNumber,
+      gender: user.gender,
+      profilePicture: user.profilePicture,
+      isProfileComplete,
+    },
+  });
+});
+
+// Countries whose OTP goes through Firebase (India stays on SMSIndia Hub): US only
+// ponytail: '+1' also matches Canada; add an area-code check if Canada must be hard-blocked server-side
+const FIREBASE_OTP_PREFIXES = ['+1'];
+
+// @desc Verify Firebase phone-auth ID token (non-India numbers) and log in
+// @route POST /api/auth/firebase-verify
+// @access Public
+export const firebaseVerifyOTP = asyncHandler(async (req, res, next) => {
+  const idToken = String(req.body?.idToken || '').trim();
+  if (!idToken) {
+    return res.status(400).json({ success: false, message: 'idToken is required' });
+  }
+
+  if (!ensureFirebaseAdminApp()) {
+    return res.status(503).json({ success: false, message: 'Phone verification is temporarily unavailable' });
+  }
+
+  let decoded;
+  try {
+    decoded = await getAuth().verifyIdToken(idToken);
+  } catch {
+    return res.status(401).json({ success: false, message: 'Invalid or expired verification. Please try again.' });
+  }
+
+  // Phone number comes from the verified token, never from the client body
+  const phoneNumber = decoded.phone_number;
+  if (!phoneNumber || !FIREBASE_OTP_PREFIXES.some((p) => phoneNumber.startsWith(p))) {
+    return res.status(400).json({ success: false, message: 'This phone number is not supported for this login method' });
+  }
+
+  let user = await User.findOne({ phoneNumber });
+
+  if (!user) {
+    try {
+      const config = await getOrCreateConfig();
+      if (config && config.signupsEnabled === false) {
+        return res.status(403).json({
+          success: false,
+          message: 'New signups are temporarily disabled. Please check back later.',
+        });
+      }
+    } catch {
+      // Ignore config check error if any
+    }
+    try {
+      user = await User.create({ phoneNumber, isProfileComplete: false });
+    } catch (createErr) {
+      if (createErr.code !== 11000) throw createErr;
+      user = await User.findOne({ phoneNumber });
+    }
+  }
+
+  if (user.isBanned) {
+    return res.status(200).json({ success: false, isBanned: true, message: 'You are banned by Hemsely' });
+  }
+
+  user.lastSeen = new Date();
   const isProfileComplete = Boolean(user.isProfileComplete && user.firstName);
   user.isProfileComplete = isProfileComplete;
   await user.save({ validateModifiedOnly: true });

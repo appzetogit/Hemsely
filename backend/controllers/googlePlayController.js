@@ -239,8 +239,10 @@ export const verifySubscription = asyncHandler(async (req, res) => {
     throw err;
   }
 
-  // 6. Transaction audit record. An active intro offer = the ₹4 / 3-day trial (Play Console offer price).
+  // 6. Transaction audit record. An active intro offer = the trial (price + length set per country in Play Console).
   const isTrial = Boolean(verification.offerId);
+  const trialDays = Math.max(1, Math.round((expiryDate.getTime() - Date.now()) / 86400000));
+  const paid = await googlePlayService.getOrderTotal(packageName, verification.orderId);
   const userName = [user.firstName, user.lastName].filter(Boolean).join(' ') || 'Hemsely User';
   const transaction = await Transaction.create({
     transactionId: `GP_SUB_${Date.now()}`,
@@ -250,10 +252,10 @@ export const verifySubscription = asyncHandler(async (req, res) => {
     userEmail: user.email || `${user.phoneNumber || userId}@hemsely.com`,
     userPhone: user.phoneNumber || '',
     plan: plan?._id,
-    planName: isTrial ? 'Premium Trial (3 Days)' : planDisplayName,
-    durationDays: isTrial ? 3 : planDurationDays,
-    amount: isTrial ? 4 : verification.priceAmountMicros ? verification.priceAmountMicros / 1000000 : planAmount,
-    currency: verification.priceCurrencyCode || 'INR',
+    planName: isTrial ? `Premium Trial (${trialDays} Days)` : planDisplayName,
+    durationDays: isTrial ? trialDays : planDurationDays,
+    amount: paid?.amount ?? (isTrial ? 9 : verification.priceAmountMicros ? verification.priceAmountMicros / 1000000 : planAmount),
+    currency: paid?.currency || verification.priceCurrencyCode || 'INR',
     status: 'success',
     gateway: 'google_play',
     gatewayOrderId: verification.orderId || orderId,
@@ -280,7 +282,7 @@ export const verifySubscription = asyncHandler(async (req, res) => {
       type: 'system',
       title: isTrial ? 'Premium Trial Started! 🎉' : 'Premium Subscription Activated! 🎉',
       message: isTrial
-        ? `Your 3-day Premium trial is active until ${expiryDate.toLocaleDateString()}. Your plan renews automatically after that.`
+        ? `Your ${trialDays}-day Premium trial is active until ${expiryDate.toLocaleDateString()}. Your plan renews automatically after that.`
         : `Your Google Play Premium subscription is active until ${expiryDate.toLocaleDateString()}. Enjoy all VIP features!`,
     });
   } catch (_) {}
@@ -405,6 +407,9 @@ export const verifyPurchase = asyncHandler(async (req, res) => {
   const updatedUser = await User.findByIdAndUpdate(userId, update, { new: true, runValidators: true });
   if (plan) await releaseFromQueue(userId);
 
+  // Record what the buyer actually paid in their country (e.g. $4.99), not the INR admin price.
+  const local = await googlePlayService.getOrderTotal(packageName, verification.orderId);
+
   await Transaction.create({
     transactionId: `GP_${plan ? 'SUB' : 'BST'}_${Date.now()}`,
     subscriptionId: `${productId.toUpperCase()}_${userId.slice(-6)}`,
@@ -415,8 +420,8 @@ export const verifyPurchase = asyncHandler(async (req, res) => {
     plan: plan?._id,
     planName,
     durationDays: plan?.durationDays,
-    amount,
-    currency: 'INR',
+    amount: local?.amount ?? amount,
+    currency: local?.currency || 'INR',
     status: 'success',
     gateway: 'google_play',
     gatewayOrderId: verification.orderId,
@@ -462,12 +467,82 @@ export const getEntitlements = asyncHandler(async (req, res) => {
     expiryTime: { $gt: now },
   }).sort({ expiryTime: -1 });
 
+  // Auto-renewing Play subscription still paid up (ACTIVE, or CANCELED = renewal off but valid till expiry)
+  const subscription = await Entitlement.findOne({
+    user: userId,
+    productType: 'subscription',
+    subscriptionState: { $in: ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD', 'SUBSCRIPTION_STATE_CANCELED'] },
+    expiryTime: { $gt: now },
+  })
+    .sort({ expiryTime: -1 })
+    .select('productId expiryTime autoRenewing subscriptionState');
+
+  const lastPurchase = await Transaction.findOne({ user: userId, status: 'success', planName: /premium/i })
+    .sort({ createdAt: -1 })
+    .select('planName createdAt');
+
   res.status(200).json({
     success: true,
     isPremium: isPremiumActive,
     premiumExpiry: user.premiumExpiry,
     boostCount: user.boostCount || 0,
     activeEntitlements,
+    planName: lastPurchase?.planName || null,
+    subscription: subscription
+      ? {
+          productId: subscription.productId,
+          expiryTime: subscription.expiryTime,
+          autoRenewing: subscription.autoRenewing && subscription.subscriptionState !== 'SUBSCRIPTION_STATE_CANCELED',
+        }
+      : null,
+  });
+});
+
+/**
+ * @desc Cancel the user's auto-renewing Google Play subscription (Premium stays until expiry)
+ * @route POST /api/google-play/cancel-subscription
+ * @access Private/User
+ */
+export const cancelSubscription = asyncHandler(async (req, res) => {
+  const userId = req.user?._id || req.user?.id;
+
+  const entitlement = await Entitlement.findOne({
+    user: userId,
+    productType: 'subscription',
+    subscriptionState: { $in: ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'] },
+    autoRenewing: true,
+    expiryTime: { $gt: new Date() },
+  }).sort({ expiryTime: -1 });
+
+  if (!entitlement) {
+    return res.status(404).json({ success: false, message: 'No auto-renewing subscription to cancel.' });
+  }
+
+  try {
+    await googlePlayService.cancelSubscription(entitlement.packageName, entitlement.productId, entitlement.purchaseToken);
+  } catch (err) {
+    console.error('❌ [Google Play] cancelSubscription failed:', err.message);
+    return res.status(502).json({ success: false, message: 'Could not cancel with Google Play. Please try again.' });
+  }
+
+  // RTDN type 3 will also arrive; setting it here keeps the app accurate immediately.
+  entitlement.autoRenewing = false;
+  entitlement.subscriptionState = 'SUBSCRIPTION_STATE_CANCELED';
+  await entitlement.save();
+
+  try {
+    await Notification.create({
+      user: userId,
+      type: 'system',
+      title: 'Subscription Cancelled',
+      message: `Auto-renewal is off. Your Premium stays active until ${entitlement.expiryTime.toLocaleDateString()}.`,
+    });
+  } catch (_) {}
+
+  res.status(200).json({
+    success: true,
+    message: 'Subscription cancelled. Premium remains active until the end of the current period.',
+    expiryTime: entitlement.expiryTime,
   });
 });
 
@@ -535,6 +610,7 @@ export const handlePubSubWebhook = asyncHandler(async (req, res) => {
             // Each autopay charge gets one revenue record (Pub/Sub may redeliver — dedupe on orderId).
             if (notificationType === 2 && renewedUser && verification.orderId &&
                 !(await Transaction.exists({ gatewayOrderId: verification.orderId }))) {
+              const paid = await googlePlayService.getOrderTotal(notification.packageName, verification.orderId);
               await Transaction.create({
                 transactionId: `GP_RENEW_${Date.now()}`,
                 subscriptionId: `SUB_${String(subscriptionId).toUpperCase()}_${String(userId).slice(-6)}`,
@@ -544,8 +620,8 @@ export const handlePubSubWebhook = asyncHandler(async (req, res) => {
                 userPhone: renewedUser.phoneNumber || '',
                 planName: 'Premium (1 Month, Autopay)',
                 durationDays: 30,
-                amount: SUBSCRIPTION_RENEWAL_PRICE,
-                currency: 'INR',
+                amount: paid?.amount ?? (verification.priceAmountMicros ? verification.priceAmountMicros / 1e6 : SUBSCRIPTION_RENEWAL_PRICE),
+                currency: paid?.currency || verification.priceCurrencyCode || 'INR',
                 status: 'success',
                 gateway: 'google_play',
                 gatewayOrderId: verification.orderId,

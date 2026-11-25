@@ -163,6 +163,7 @@ class GooglePlayService {
           const data = resV2.data;
           const lineItem = data.lineItems?.[0];
           const expiryDate = lineItem?.expiryTime ? new Date(lineItem.expiryTime) : new Date(Date.now() + 30 * 86400000);
+          const recurring = lineItem?.autoRenewingPlan?.recurringPrice; // user's country price, e.g. { currencyCode: 'USD', units: '9', nanos: 990000000 }
 
           return {
             isTest: data.testPurchase !== undefined,
@@ -175,8 +176,9 @@ class GooglePlayService {
             expiryTimeMillis: String(expiryDate.getTime()),
             purchaseTimeMillis: String(data.startTime ? new Date(data.startTime).getTime() : Date.now()),
             obfuscatedExternalAccountId: data.externalAccountIdentifiers?.obfuscatedExternalAccountId,
-            offerId: lineItem?.offerDetails?.offerId, // set while the intro (₹4 trial) offer is the active phase
-            raw: data,
+            offerId: lineItem?.offerDetails?.offerId, // set while the intro (1-unit trial) offer is the active phase
+            priceCurrencyCode: recurring?.currencyCode,
+            priceAmountMicros: recurring ? Number(recurring.units || 0) * 1e6 + Math.round((recurring.nanos || 0) / 1e3) : undefined,            raw: data,
           };
         }
       } catch (v2Err) {
@@ -233,6 +235,19 @@ class GooglePlayService {
   }
 
   /**
+   * Cancel a subscription's auto-renewal. User keeps access until the current period's expiry.
+   */
+  async cancelSubscription(packageName, subscriptionId, token) {
+    if (this.useMock()) return { success: true, isTest: true };
+    await this.publisher.purchases.subscriptions.cancel({
+      packageName: this.getPackageName(packageName),
+      subscriptionId,
+      token,
+    });
+    return { success: true };
+  }
+
+  /**
    * Verify an In-App Product (Consumable Boosts, etc.)
    * @param {string} packageName - Application package name
    * @param {string} productId - Product SKU (e.g. 'hemsely_boost_1', 'hemsely_boost_5')
@@ -274,6 +289,23 @@ class GooglePlayService {
     } catch (error) {
       console.error('❌ [GooglePlayService] verifyProduct failed:', error.message);
       throw new Error(`Google Play Product Verification Failed: ${error.message}`);
+    }
+  }
+
+  /**
+   * What the buyer was actually charged for an order (trial, renewal or one-time), in their own currency.
+   * Needs the "View financial data" permission for the service account in Play Console.
+   * Returns { amount, currency } or null (mock mode / no permission / API error → caller uses its fallback).
+   */
+  async getOrderTotal(packageName, orderId) {
+    if (!orderId || !this.isConfigured()) return null;
+    try {
+      const { data } = await this.publisher.orders.get({ packageName: this.getPackageName(packageName), orderId });
+      const t = data.total;
+      return t ? { amount: Number(t.units || 0) + (t.nanos || 0) / 1e9, currency: t.currencyCode } : null;
+    } catch (err) {
+      console.warn('⚠️ [GooglePlayService] getOrderTotal failed:', err.message);
+      return null;
     }
   }
 
