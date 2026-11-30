@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "919927932946",
+    "project_id": "hemsely-d2910",
+    "storage_bucket": "hemsely-d2910.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:919927932946:android:a91b669e65ff88af04b0cb",
+        "android_client_info": {
+          "package_name": "com.hemsely.users"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD_4lcQb0ET9I7ibNcubZ98TdpDKzIY_qA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
