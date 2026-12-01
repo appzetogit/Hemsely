@@ -15,12 +15,8 @@ export const isDefaultOtpPhone = (last10Digits) => {
   return defaultPhones.includes(normalized);
 };
 
-export const generateOtpCode = (last10Digits) => {
-  const normalized = String(last10Digits || '').replace(/\D/g, '').slice(-10);
-  const isDefaultNumber = isDefaultOtpPhone(normalized);
-  if (isDefaultNumber) {
-    return DEFAULT_HARDCODED_OTP;
-  }
+// Default numbers also get a real random OTP by SMS; isOtpValid still accepts 123456 for them
+export const generateOtpCode = () => {
   const isMockMode = process.env.OTP_USE_MOCK === 'true';
   const defaultMock = process.env.OTP_MOCK_CODE || DEFAULT_HARDCODED_OTP;
   return isMockMode ? defaultMock : Math.floor(100000 + Math.random() * 900000).toString();

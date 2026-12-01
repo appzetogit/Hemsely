@@ -7,7 +7,8 @@ export const mongoIdParam = (name) =>
     .withMessage(`Invalid ${name}`);
 
 export const discoveryFeedQueryValidator = [
-  query('distanceKm').optional().isInt({ min: 1, max: 500 }).toInt(),
+  // 3500 = "Whole country", 20040 = "World" chips in the app's filter popup
+  query('distanceKm').optional().isInt({ min: 1, max: 20040 }).toInt(),
   query('minAge').optional().isInt({ min: 18, max: 120 }).toInt(),
   query('maxAge').optional().isInt({ min: 18, max: 120 }).toInt(),
   query('lat').optional().isFloat({ min: -90, max: 90 }).toFloat(),

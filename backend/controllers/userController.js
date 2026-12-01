@@ -733,7 +733,8 @@ export const getDiscoveryFeed = asyncHandler(async (req, res, next) => {
   const myLocationKnown = myLng !== 0 || myLat !== 0;
 
   // Distance filter: apply user requested distance or admin configured default discovery radius
-  if (effectiveRadiusKm && myLocationKnown) {
+  // "World" (>= half Earth's circumference) = no distance filter, so users without a location show too
+  if (effectiveRadiusKm && effectiveRadiusKm < 20000 && myLocationKnown) {
     query['location.coordinates'] = {
       $geoWithin: { $centerSphere: [[myLng, myLat], effectiveRadiusKm / EARTH_RADIUS_KM] },
     };

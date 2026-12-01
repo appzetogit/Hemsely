@@ -44,11 +44,6 @@ type PickerKey = 'education' | 'languages' | 'goal' | 'religion' | 'drinking' | 
 // Single-select pickers open one after another until an empty one is filled
 const PICKER_CHAIN: PickerKey[] = ['education', 'goal', 'religion', 'drinking', 'smoking'];
 
-const INTERESTED_OPTIONS = [
-  { id: 'male', label: 'Men' },
-  { id: 'female', label: 'Women' },
-];
-
 export const EditProfileScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const { user, updateUser } = useAuthStore();
@@ -56,11 +51,6 @@ export const EditProfileScreen: React.FC = () => {
 
   // Form Fields
   const [bio, setBio] = useState(user?.bio || '');
-  const [interestedIn, setInterestedIn] = useState<string>(() => {
-    const arr = (user?.interestedIn || []).map((g: string) => String(g).toLowerCase());
-    // Legacy 'both' / multi values show nothing selected until the user picks one
-    return arr.length === 1 && (arr[0] === 'male' || arr[0] === 'female') ? arr[0] : '';
-  });
   const [profession, setProfession] = useState(user?.profession || '');
   const [company, setCompany] = useState(user?.company || '');
   const [heightIn, setHeightIn] = useState<number | null>(heightToInches(user?.height));
@@ -226,7 +216,6 @@ export const EditProfileScreen: React.FC = () => {
     try {
       const payload: any = {
         bio: bio.trim(),
-        ...(interestedIn ? { interestedIn: [interestedIn] } : {}),
         profession: profession.trim(),
         company: company.trim(),
         relationshipGoal,
@@ -273,7 +262,7 @@ export const EditProfileScreen: React.FC = () => {
       saveRef.current();
     }, 800);
     return () => clearTimeout(t);
-  }, [bio, interestedIn, profession, company, heightIn, languages, relationshipGoal, drinkingStatus, smokingStatus, religion, education, interests, prompts]);
+  }, [bio, profession, company, heightIn, languages, relationshipGoal, drinkingStatus, smokingStatus, religion, education, interests, prompts]);
   useEffect(() => () => {
     if (pendingSave.current) saveRef.current();
   }, []);
@@ -399,35 +388,6 @@ export const EditProfileScreen: React.FC = () => {
               )}
             </View>
           ))}
-        </View>
-
-        {/* Basic Information */}
-        <Text style={styles.sectionHeading}>Basic Information</Text>
-
-        {/* Interested In */}
-        <View style={styles.inputGroup}>
-          <Text style={styles.inputLabel}>Interested in</Text>
-          <View style={styles.chipsRow}>
-            {INTERESTED_OPTIONS.map((g) => (
-              <TouchableOpacity
-                key={g.id}
-                style={[
-                  styles.chip,
-                  interestedIn === g.id ? styles.chipSelected : null,
-                ]}
-                onPress={() => setInterestedIn(g.id)}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    interestedIn === g.id ? styles.chipTextSelected : null,
-                  ]}
-                >
-                  {g.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
         </View>
 
         {/* Bio */}
