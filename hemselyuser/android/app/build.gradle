@@ -83,8 +83,8 @@ android {
         applicationId "com.hemsely.users"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName "1.6"
+        versionCode 13
+        versionName "1.7"
     }
     externalNativeBuild {
         cmake {
@@ -123,6 +123,8 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    // SMS User Consent API for OTP auto-read
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

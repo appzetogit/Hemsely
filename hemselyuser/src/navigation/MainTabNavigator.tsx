@@ -30,7 +30,7 @@ export const MainTabNavigator: React.FC = () => {
         headerShown: false,
         tabBarShowLabel: true,
         tabBarActiveTintColor: '#000000',
-        tabBarInactiveTintColor: '#9CA3AF',
+        tabBarInactiveTintColor: '#6B7280',
         tabBarStyle: {
           height: 60 + Math.max(insets.bottom, 6),
           paddingBottom: Math.max(insets.bottom, 6) + 4,
@@ -160,7 +160,6 @@ const styles = StyleSheet.create({
     tintColor: '#000000',
   },
   tabIconInactive: {
-    opacity: 0.38,
-    tintColor: '#9CA3AF',
+    tintColor: '#6B7280',
   },
 });

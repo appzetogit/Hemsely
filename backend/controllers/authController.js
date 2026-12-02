@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import PendingOtp from '../models/PendingOtp.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { generateToken, generateRefreshToken, setCookie, clearCookie } from '../utils/tokenUtils.js';
 import { validateEmail, validatePhoneNumber, validatePassword } from '../utils/validators.js';
@@ -67,37 +68,15 @@ export const sendOTP = asyncHandler(async (req, res, next) => {
     user.otpExpires = otpExpires;
     await user.save({ validateModifiedOnly: true });
   } else {
-    try {
-      user = await User.create({
-        phoneNumber: normalizedPhone,
-        otpCode,
-        otpExpires,
-        isProfileComplete: false,
-      });
-    } catch (createErr) {
-      if (createErr.code === 11000) {
-        user = await User.findOne({
-          $or: [
-            { phoneNumber: normalizedPhone },
-            { phoneNumber: last10Digits },
-            { phoneNumber: { $regex: '^(\\+?91)?' + last10Digits + '$' } }
-          ]
-        });
-        if (user) {
-          user.phoneNumber = normalizedPhone;
-          user.otpCode = otpCode;
-          user.otpExpires = otpExpires;
-          await user.save({ validateModifiedOnly: true });
-        } else {
-          throw createErr;
-        }
-      } else {
-        throw createErr;
-      }
-    }
+    // New number: no User until the OTP is verified (see verifyOTP)
+    await PendingOtp.findOneAndUpdate(
+      { phoneNumber: normalizedPhone },
+      { otpCode, otpExpires },
+      { upsert: true }
+    );
   }
 
-  const isNewUser = !user.firstName;
+  const isNewUser = !user?.firstName;
   const purpose = isNewUser ? 'register' : 'login';
 
   // Send real OTP via SMS service (or bypass error for hardcoded/default test numbers)
@@ -129,7 +108,7 @@ export const sendOTP = asyncHandler(async (req, res, next) => {
     message: 'OTP sent successfully to your phone number',
     phoneNumber: normalizedPhone,
     isNewUser,
-    isProfileComplete: Boolean(user.isProfileComplete && user.firstName),
+    isProfileComplete: Boolean(user?.isProfileComplete && user?.firstName),
   });
 });
 
@@ -162,9 +141,26 @@ export const verifyOTP = asyncHandler(async (req, res, next) => {
   });
 
   if (!user) {
-    return res.status(404).json({
+    // First login: create the User only now that the OTP is correct
+    const pending = await PendingOtp.findOne({ phoneNumber: normalizedPhone });
+    if (!isOtpValid(pending, enteredOtp, last10Digits)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid OTP code. Please enter the correct code sent to your phone.',
+      });
+    }
+    try {
+      user = await User.create({ phoneNumber: normalizedPhone, isProfileComplete: false });
+    } catch (createErr) {
+      if (createErr.code !== 11000) throw createErr;
+      user = await User.findOne({ phoneNumber: normalizedPhone }); // parallel verify already created it
+      if (!user) throw createErr;
+    }
+    await PendingOtp.deleteOne({ phoneNumber: normalizedPhone });
+  } else if (!isOtpValid(user, enteredOtp, last10Digits)) {
+    return res.status(400).json({
       success: false,
-      message: 'User not found for this phone number',
+      message: 'Invalid OTP code. Please enter the correct code sent to your phone.',
     });
   }
 
@@ -173,15 +169,6 @@ export const verifyOTP = asyncHandler(async (req, res, next) => {
       success: false,
       isBanned: true,
       message: 'You are banned by Hemsely',
-    });
-  }
-
-  const otpMatches = isOtpValid(user, enteredOtp, last10Digits);
-
-  if (!otpMatches) {
-    return res.status(400).json({
-      success: false,
-      message: 'Invalid OTP code. Please enter the correct code sent to your phone.',
     });
   }
 

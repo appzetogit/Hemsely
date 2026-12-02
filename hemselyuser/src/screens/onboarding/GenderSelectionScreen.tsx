@@ -8,7 +8,6 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import Svg, { Path } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { BackButton } from '../../components/BackButton';
@@ -20,8 +19,6 @@ interface GenderButtonProps {
 }
 
 const GenderButton: React.FC<GenderButtonProps> = ({ label, isSelected, onPress }) => {
-  const isMale = label === 'Male';
-
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -31,23 +28,6 @@ const GenderButton: React.FC<GenderButtonProps> = ({ label, isSelected, onPress 
         isSelected ? styles.genderBtnSelected : styles.genderBtnUnselected,
       ]}
     >
-      <View
-        style={[
-          styles.genderIconCircle,
-          isSelected ? styles.genderIconCircleSelected : styles.genderIconCircleUnselected,
-        ]}
-      >
-        {isMale ? (
-          <Svg width={17} height={17} viewBox="0 0 24 24" fill={isSelected ? '#FFFFFF' : '#6E36E4'}>
-            <Path d="M12 2a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9.5 8a2 2 0 00-2 2v5a1 1 0 001 1h1v6a1 1 0 001 1h3a1 1 0 001-1v-6h1a1 1 0 001-1v-5a2 2 0 00-2-2h-5z" />
-          </Svg>
-        ) : (
-          <Svg width={17} height={17} viewBox="0 0 24 24" fill={isSelected ? '#FFFFFF' : '#6E36E4'}>
-            <Path d="M12 2a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8.5 8a2 2 0 00-2 2v4a1 1 0 001 1h1v7a1 1 0 001 1h7a1 1 0 001-1v-7h1a1 1 0 001-1v-4a2 2 0 00-2-2h-7z" />
-          </Svg>
-        )}
-      </View>
-
       <Text
         style={[
           styles.genderBtnLabel,
@@ -226,7 +206,7 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
+    justifyContent: 'center',
   },
   genderBtnSelected: {
     backgroundColor: '#F3EAFF',
@@ -238,25 +218,8 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: '#E5E7EB',
   },
-  genderIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 4,
-  },
-  genderIconCircleSelected: {
-    backgroundColor: '#6E36E4',
-  },
-  genderIconCircleUnselected: {
-    backgroundColor: '#F2EDFD',
-  },
   genderBtnLabel: {
-    flex: 1,
-    textAlign: 'center',
     fontSize: 14,
-    marginRight: 10,
   },
   genderBtnLabelSelected: {
     fontWeight: '700',

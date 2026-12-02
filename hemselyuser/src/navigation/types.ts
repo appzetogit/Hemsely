@@ -2,7 +2,7 @@ import { UserProfile } from '../types';
 
 export type RootStackParamList = {
   Splash: undefined;
-  Login: undefined;
+  Welcome: undefined;
   PhoneInput: undefined;
   VerifyOTP: { phoneNumber: string; provider?: 'firebase' };
   ProfileDetails: undefined;

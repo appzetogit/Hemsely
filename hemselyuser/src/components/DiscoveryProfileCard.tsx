@@ -23,7 +23,29 @@ import {
 import Svg, { Path, Circle, Line } from 'react-native-svg';
 import { UserProfile } from '../types';
 import { VerifiedBadge } from './VerifiedBadge';
+import FastImage from '@d11/react-native-fast-image';
 import { getFullMediaUrl, DEFAULT_AVATAR } from '../config/env';
+
+// Profile photo + gallery, de-duplicated; shared with DiscoveryScreen's preloading
+export const getProfilePhotos = (user: UserProfile): string[] => {
+  const list: string[] = [];
+  const add = (u?: string, front = false) => {
+    const resolved = getFullMediaUrl(u);
+    if (resolved && !list.includes(resolved)) front ? list.unshift(resolved) : list.push(resolved);
+  };
+  if (Array.isArray(user.galleryImages)) {
+    user.galleryImages.forEach((img: any) => add(typeof img === 'string' ? img : img?.url));
+  }
+  add(user.profilePicture, true);
+  return list;
+};
+
+// Disk-cached, high priority (uploaded photos never change at the same URL)
+const photoSource = (uri: string) => ({
+  uri,
+  priority: FastImage.priority.high,
+  cache: FastImage.cacheControl.immutable,
+});
 import { formatHeight } from './HeightPickerModal';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -73,28 +95,8 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
 
   // Photos array extraction
   const photos = React.useMemo(() => {
-    const list: string[] = [];
-    if (user.galleryImages && Array.isArray(user.galleryImages)) {
-      user.galleryImages.forEach((img: any) => {
-        const u = typeof img === 'string' ? img : img?.url;
-        if (u) {
-          const resolved = getFullMediaUrl(u);
-          if (resolved && !list.includes(resolved)) list.push(resolved);
-        }
-      });
-    }
-    if (user.profilePicture) {
-      const resolved = getFullMediaUrl(user.profilePicture);
-      if (resolved && !list.includes(resolved)) {
-        list.unshift(resolved);
-      }
-    }
-    if (list.length === 0) {
-      list.push(
-        DEFAULT_AVATAR
-      );
-    }
-    return list;
+    const list = getProfilePhotos(user);
+    return list.length ? list : [DEFAULT_AVATAR];
   }, [user]);
 
   const translateX = useSharedValue(0);
@@ -274,10 +276,10 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
       <GestureDetector gesture={panGesture}>
         <Animated.View style={[styles.photoCardWrapper, cardStyle]}>
           <View style={styles.photoCard}>
-            <Image
-              source={{ uri: photos[photoIndex] || photos[0] }}
+            <FastImage
+              source={photoSource(photos[photoIndex] || photos[0])}
               style={styles.mainPhoto}
-              resizeMode="cover"
+              resizeMode={FastImage.resizeMode.cover}
             />
 
             {/* Left / Right Tap zones for multiple photos */}
@@ -426,10 +428,10 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
                 <View key={`media-${i}`} style={styles.mediaItemWrapper}>
                   {photoUrl && (
                     <View style={styles.extraPhotoCard}>
-                      <Image
-                        source={{ uri: photoUrl }}
+                      <FastImage
+                        source={photoSource(photoUrl)}
                         style={styles.extraPhoto}
-                        resizeMode="cover"
+                        resizeMode={FastImage.resizeMode.cover}
                       />
                     </View>
                   )}

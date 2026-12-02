@@ -7,9 +7,6 @@ import {
   TouchableOpacity,
   Switch,
   ScrollView,
-  Modal,
-  TextInput,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -28,12 +25,7 @@ export const SettingsScreen: React.FC = () => {
 
   const isVerified = Boolean(user?.isVerified || user?.selfieStatus === 'approved');
   const [isPaused, setIsPaused] = useState(Boolean(user?.isPaused));
-
-  // Delete Account Modal State
-  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
-  const [deleteOtp, setDeleteOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [pushOn, setPushOn] = useState(user?.pushNotifications !== false);
 
   const handleTogglePause = async (val: boolean) => {
     setIsPaused(val);
@@ -42,6 +34,16 @@ export const SettingsScreen: React.FC = () => {
       updateUser({ isPaused: val });
     } catch {
       // ignore
+    }
+  };
+
+  const handleTogglePush = async (val: boolean) => {
+    setPushOn(val);
+    try {
+      await userService.updateProfile({ pushNotifications: val });
+      updateUser({ pushNotifications: val });
+    } catch {
+      setPushOn(!val);
     }
   };
 
@@ -55,47 +57,34 @@ export const SettingsScreen: React.FC = () => {
           await authService.logout();
           socketService.disconnect();
           logout();
-          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+          navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] });
         },
       },
     ]);
   };
 
-  const handleRequestDeleteOtp = async () => {
-    const userId = user?._id || user?.id;
-    if (!userId) return;
-
-    try {
-      await userService.requestDeleteOtp(userId);
-      setOtpSent(true);
-      AppAlert.alert('OTP Sent', 'A verification OTP has been sent to your phone number.');
-    } catch (err: any) {
-      AppAlert.alert('Notice', 'Use code 123456 or check your SMS for the account deletion code.');
-      setOtpSent(true);
-    }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deleteOtp.trim()) {
-      AppAlert.alert('Required', 'Please enter the OTP sent to your phone.');
-      return;
-    }
-
-    setDeleting(true);
-    const userId = user?._id || user?.id;
-
-    try {
-      await userService.deleteAccount(userId || '', deleteOtp.trim());
-      socketService.disconnect();
-      logout();
-      setDeleteModalVisible(false);
-      AppAlert.alert('Account Deleted', 'Your account has been permanently deleted.');
-      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-    } catch (err: any) {
-      AppAlert.alert('Error', err?.data?.message || 'Invalid OTP code.');
-    } finally {
-      setDeleting(false);
-    }
+  const handleDeleteAccount = () => {
+    AppAlert.alert(
+      'Delete Account',
+      'This will permanently delete your account, matches, messages, and photos. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await userService.deleteAccount(user?._id || user?.id || '');
+              socketService.disconnect();
+              logout();
+              navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] });
+            } catch (err: any) {
+              AppAlert.alert('Error', err?.data?.message || 'Could not delete account. Please try again.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -130,6 +119,21 @@ export const SettingsScreen: React.FC = () => {
               onValueChange={handleTogglePause}
               trackColor={{ false: '#E2E8F0', true: '#D4C4FC' }}
               thumbColor={isPaused ? colors.primary : '#FFFFFF'}
+            />
+          </View>
+
+          <View style={styles.menuDivider} />
+
+          <View style={styles.menuItemRow}>
+            <View>
+              <Text style={styles.menuItemLabel}>Push Notifications</Text>
+              <Text style={styles.menuItemDesc}>Matches, messages and likes</Text>
+            </View>
+            <Switch
+              value={pushOn}
+              onValueChange={handleTogglePush}
+              trackColor={{ false: '#E2E8F0', true: '#D4C4FC' }}
+              thumbColor={pushOn ? colors.primary : '#FFFFFF'}
             />
           </View>
 
@@ -191,59 +195,13 @@ export const SettingsScreen: React.FC = () => {
 
           <TouchableOpacity
             style={styles.deleteBtn}
-            onPress={() => {
-              setDeleteModalVisible(true);
-              handleRequestDeleteOtp();
-            }}
+            onPress={handleDeleteAccount}
           >
             <Text style={styles.deleteBtnText}>Delete Account</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
 
-      {/* Delete Account Modal */}
-      <Modal visible={deleteModalVisible} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalEmoji}>⚠️</Text>
-            <Text style={styles.modalTitle}>Delete Account</Text>
-            <Text style={styles.modalDesc}>
-              This will permanently delete your account, matches, messages, and photos. Enter the OTP code sent to your phone to confirm.
-            </Text>
-
-            <TextInput
-              style={styles.otpInput}
-              placeholder="Enter 6-digit OTP"
-              placeholderTextColor="#94A3B8"
-              keyboardType="number-pad"
-              maxLength={6}
-              value={deleteOtp}
-              onChangeText={setDeleteOtp}
-            />
-
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={styles.modalCancelBtn}
-                onPress={() => setDeleteModalVisible(false)}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.modalConfirmBtn}
-                disabled={deleting}
-                onPress={handleConfirmDelete}
-              >
-                {deleting ? (
-                  <ActivityIndicator color="#FFFFFF" size="small" />
-                ) : (
-                  <Text style={styles.modalConfirmText}>Delete Forever</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 };
@@ -361,81 +319,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#EF4444',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 24,
-    alignItems: 'center',
-  },
-  modalEmoji: {
-    fontSize: 40,
-    marginBottom: 10,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginBottom: 8,
-  },
-  modalDesc: {
-    fontSize: 13,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 20,
-  },
-  otpInput: {
-    width: '100%',
-    height: 50,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    textAlign: 'center',
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 20,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    gap: 12,
-    width: '100%',
-  },
-  modalCancelBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCancelText: {
-    color: '#475569',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  modalConfirmBtn: {
-    flex: 1,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#EF4444',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalConfirmText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
   },
 });
 

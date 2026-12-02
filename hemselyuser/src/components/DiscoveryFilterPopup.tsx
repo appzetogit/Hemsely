@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect } from 'react-native-svg';
+import { DEFAULT_FILTERS } from '../stores/discoveryFilterStore';
 
 const RELATIONSHIP_GOALS = [
   { label: 'Long Term', value: 'Long Term' },
@@ -141,7 +142,7 @@ export const DiscoveryFilterPopup: React.FC<FilterPopupProps> = ({
     initialFilters.interestedIn || 'Both'
   );
   const [distanceKm, setDistanceKm] = useState<number>(
-    initialFilters.distanceKm ?? 100
+    initialFilters.distanceKm ?? DEFAULT_FILTERS.distanceKm
   );
   const [minAge, setMinAge] = useState<number>(initialFilters.minAge ?? 18);
   const [maxAge, setMaxAge] = useState<number>(initialFilters.maxAge ?? 60);
@@ -167,7 +168,7 @@ export const DiscoveryFilterPopup: React.FC<FilterPopupProps> = ({
   useEffect(() => {
     if (!visible) return;
     setInterest(initialFilters.interestedIn || 'Both');
-    setDistanceKm(initialFilters.distanceKm ?? 100);
+    setDistanceKm(initialFilters.distanceKm ?? DEFAULT_FILTERS.distanceKm);
     setMinAge(initialFilters.minAge ?? 18);
     setMaxAge(initialFilters.maxAge ?? 60);
     setRelationshipGoal(initialFilters.relationshipGoal || '');

@@ -71,7 +71,7 @@ export const sendNotification = asyncHandler(async (req, res) => {
   const notifTag = `admin_notif_${notificationId.toString()}`;
 
   // Find matching users and extract single primary FCM token per recipient
-  const targetUserDocs = await User.find(userQuery).select('_id fcmtokenweb fcmtokenmobile fcmtokenios').lean();
+  const targetUserDocs = await User.find({ ...userQuery, pushNotifications: { $ne: false } }).select('_id fcmtokenweb fcmtokenmobile fcmtokenios').lean();
   const recipientCount = targetUserDocs.length;
 
   const fcmTokens = [];

@@ -11,7 +11,7 @@ import { getOrCreateConfig } from './appConfigController.js';
 import { rankProfiles } from '../utils/rankingService.js';
 import { haversineKm, EARTH_RADIUS_KM } from '../utils/geoService.js';
 import { stripAllHtml } from '../utils/sanitize.js';
-import { generateOtpCode, getOtpExpiry, isOtpValid, lastTenDigits } from '../utils/otpService.js';
+import { generateOtpCode, getOtpExpiry, lastTenDigits } from '../utils/otpService.js';
 import { compareFacesWithAWS } from '../services/awsRekognitionService.js';
 import { escapeRegex } from '../utils/regexUtils.js';
 import { cascadeDeleteUserData } from '../utils/userCleanup.js';
@@ -202,6 +202,7 @@ export const updateUserProfile = asyncHandler(async (req, res, next) => {
     'isActive',
     'isPaused',
     'showActiveStatus',
+    'pushNotifications',
   ];
 
   const updates = {};
@@ -1028,15 +1029,7 @@ export const deleteUserProfile = asyncHandler(async (req, res, next) => {
     });
   }
 
-  const enteredOtp = req.body?.otp ? String(req.body.otp).trim() : '';
-  const last10Digits = lastTenDigits(user.phoneNumber);
-  if (!enteredOtp || !isOtpValid(user, enteredOtp, last10Digits)) {
-    return res.status(400).json({
-      success: false,
-      message: 'Please confirm this action with the code sent to your phone',
-    });
-  }
-
+  // No OTP: the app asks for an explicit confirmation before calling this.
   await User.findByIdAndDelete(req.params.id);
   await cascadeDeleteUserData(req.params.id);
 

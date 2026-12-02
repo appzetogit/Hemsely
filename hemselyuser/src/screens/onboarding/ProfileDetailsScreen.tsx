@@ -17,7 +17,16 @@ import Svg, { Rect, Line } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { BackButton } from '../../components/BackButton';
-import { CalendarDatePickerModal } from '../../components/CalendarDatePickerModal';
+import DateTimePicker from '@react-native-community/datetimepicker';
+
+// DOB limits: 18–100 years old
+const yearsAgo = (n: number) => {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - n);
+  return d;
+};
+const toYmd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export const ProfileDetailsScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -89,7 +98,7 @@ export const ProfileDetailsScreen: React.FC = () => {
             <View style={styles.formContainer}>
               {/* Name Field */}
               <View style={styles.fieldWrapper}>
-                <Text style={styles.label}>Name</Text>
+                <Text style={styles.label}>Full name <Text style={styles.required}>*</Text></Text>
                 <View style={styles.inputContainer}>
                   <TextInput
                     style={styles.textInput}
@@ -107,6 +116,7 @@ export const ProfileDetailsScreen: React.FC = () => {
 
               {/* Date of Birth Field */}
               <View style={styles.fieldWrapper}>
+                <Text style={styles.label}>DOB <Text style={styles.required}>*</Text></Text>
                 <TouchableOpacity
                   style={styles.dobContainer}
                   activeOpacity={0.8}
@@ -150,18 +160,22 @@ export const ProfileDetailsScreen: React.FC = () => {
           </View>
         </KeyboardAvoidingView>
 
-        {/* Calendar Date of Birth Picker Modal */}
-        <CalendarDatePickerModal
-          visible={showDobModal}
-          value={dob}
-          onClose={() => setShowDobModal(false)}
-          onSelect={(selectedDate) => {
-            setDob(selectedDate);
-            if (error) setError('');
-          }}
-          minAge={18}
-          maxAge={100}
-        />
+        {/* Native calendar (Android: dialog, iOS: inline) */}
+        {showDobModal && (
+          <DateTimePicker
+            mode="date"
+            value={dob ? new Date(`${dob}T00:00:00`) : yearsAgo(18)}
+            maximumDate={yearsAgo(18)}
+            minimumDate={yearsAgo(100)}
+            onChange={(event, date) => {
+              setShowDobModal(Platform.OS === 'ios');
+              if (event.type === 'set' && date) {
+                setDob(toYmd(date));
+                if (error) setError('');
+              }
+            }}
+          />
+        )}
       </SafeAreaView>
     </TouchableWithoutFeedback>
   );
@@ -210,10 +224,11 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#6E36E4',
+    color: '#000000',
     marginBottom: 6,
     marginLeft: 16,
   },
+  required: { color: '#EF4444' },
   inputContainer: {
     width: '100%',
     height: 52,

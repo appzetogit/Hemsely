@@ -42,4 +42,5 @@ export const updateProfileValidator = [
   body('isActive').optional().isBoolean(),
   body('isPaused').optional().isBoolean(),
   body('showActiveStatus').optional().isBoolean(),
+  body('pushNotifications').optional().isBoolean(),
 ];

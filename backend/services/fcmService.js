@@ -103,13 +103,15 @@ export async function getTokensForUser(userId) {
     : userId;
 
   const doc = await User.findById(objectId)
-    .select('fcmtokenweb fcmtokenmobile fcmtokenios')
+    .select('fcmtokenweb fcmtokenmobile fcmtokenios pushNotifications')
     .lean();
 
   if (!doc) {
     console.warn(`⚠️ [FCM] No User found with ID ${userId}`);
     return [];
   }
+  // User turned push off in Settings
+  if (doc.pushNotifications === false) return [];
 
   // Primary selection: mobile/ios takes precedence over web to avoid double alerts on phone
   const primaryToken = doc.fcmtokenmobile || doc.fcmtokenios || doc.fcmtokenweb;

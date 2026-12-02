@@ -18,6 +18,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Path } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
 import { authService } from '../../services/authService';
+import { smsConsent } from '../../services/smsConsent';
 import { BackButton } from '../../components/BackButton';
 
 // India uses our own SMS (SMSIndia Hub); the rest go through Firebase Phone Auth.
@@ -73,10 +74,12 @@ export const PhoneInputScreen: React.FC = () => {
     }
 
     try {
+      smsConsent.arm();
       const response = await authService.sendOtp(fullPhone);
       if (response.success) {
         navigation.navigate('VerifyOTP', { phoneNumber: fullPhone });
       } else {
+        smsConsent.stop();
         const msg = (response?.message || '').toLowerCase();
         if (response?.isBanned || msg.includes('banned') || msg.includes('reported')) {
           setShowBannedModal(true);
@@ -85,6 +88,7 @@ export const PhoneInputScreen: React.FC = () => {
         }
       }
     } catch (err: any) {
+      smsConsent.stop();
       const msg = (err?.data?.message || err?.message || '').toLowerCase();
       if (err?.data?.isBanned || msg.includes('banned') || msg.includes('reported')) {
         setShowBannedModal(true);
@@ -327,7 +331,7 @@ const styles = StyleSheet.create({
   phoneInput: {
     flex: 1,
     height: '100%',
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '600',
     color: '#0F172A',
     textAlign: 'center',

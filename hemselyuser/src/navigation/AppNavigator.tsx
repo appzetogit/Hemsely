@@ -7,8 +7,8 @@ import { RootStackParamList } from './types';
 import { SplashScreen } from '@components/SplashScreen';
 
 // Auth Flow
-import { LoginScreen } from '../screens/auth/LoginScreen';
 import { PhoneInputScreen } from '../screens/auth/PhoneInputScreen';
+import { WelcomeScreen } from '../screens/auth/WelcomeScreen';
 import { VerifyOTPScreen } from '../screens/auth/VerifyOTPScreen';
 
 // Onboarding Flow
@@ -95,7 +95,7 @@ export const AppNavigator: React.FC = () => {
     ? isProfileComplete
       ? 'MainTabs'
       : 'ProfileDetails'
-    : 'Login';
+    : 'Welcome';
 
   return (
     <NavigationContainer theme={navigationTheme}>
@@ -107,7 +107,7 @@ export const AppNavigator: React.FC = () => {
         }}
       >
         {/* Auth Screens */}
-        <Stack.Screen name="Login" component={LoginScreen} />
+        <Stack.Screen name="Welcome" component={WelcomeScreen} />
         <Stack.Screen name="PhoneInput" component={PhoneInputScreen} />
         <Stack.Screen name="VerifyOTP" component={VerifyOTPScreen} />
 

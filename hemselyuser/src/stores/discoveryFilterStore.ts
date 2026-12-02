@@ -3,7 +3,7 @@ import { create } from 'zustand';
 // Shared so both the People feed and the Profile tab "Preferences" edit the same filters
 export const DEFAULT_FILTERS = {
   interestedIn: 'Both',
-  distanceKm: 100,
+  distanceKm: 3500, // "Whole country" chip in DiscoveryFilterPopup
   minAge: 18,
   maxAge: 60,
   relationshipGoal: '',

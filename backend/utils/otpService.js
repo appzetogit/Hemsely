@@ -23,7 +23,7 @@ export const generateOtpCode = () => {
 };
 
 export const getOtpExpiry = () => new Date(
-  Date.now() + (parseInt(process.env.OTP_EXPIRY_MINUTES || '5', 10) * 60 * 1000)
+  Date.now() + (parseInt(process.env.OTP_EXPIRY_MINUTES || '2', 10) * 60 * 1000)
 );
 
 export const isOtpValid = (user, enteredOtp, last10Digits) => {

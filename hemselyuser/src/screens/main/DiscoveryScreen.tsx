@@ -14,7 +14,8 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Geolocation from '@react-native-community/geolocation';
 import Svg, { Path, Line, Circle } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
-import { DiscoveryProfileCard } from '../../components/DiscoveryProfileCard';
+import FastImage from '@d11/react-native-fast-image';
+import { DiscoveryProfileCard, getProfilePhotos } from '../../components/DiscoveryProfileCard';
 import { DiscoveryFilterPopup } from '../../components/DiscoveryFilterPopup';
 import { DiscoveryMatchPopup } from '../../components/DiscoveryMatchPopup';
 import { geocode } from '../../components/LocationChangeModal';
@@ -23,7 +24,7 @@ import { userService } from '../../services/userService';
 import { useAuthStore } from '../../stores/authStore';
 import { socketService } from '../../services/socketService';
 import { UserProfile } from '../../types';
-import { useDiscoveryFilterStore, defaultFilters, onboardingInterest } from '../../stores/discoveryFilterStore';
+import { useDiscoveryFilterStore, defaultFilters, onboardingInterest, DEFAULT_FILTERS } from '../../stores/discoveryFilterStore';
 
 export const DiscoveryScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -218,13 +219,19 @@ export const DiscoveryScreen: React.FC = () => {
 
   const hasActiveFilter =
     filters.interestedIn !== defaultInterest ||
-    filters.distanceKm !== 100 ||
+    filters.distanceKm !== DEFAULT_FILTERS.distanceKm ||
     filters.minAge !== 18 ||
     filters.maxAge !== 60 ||
     Boolean(filters.relationshipGoal) ||
     Boolean(filters.drinkingStatus);
 
   const currentProfile = profiles[0];
+
+  // Download the current + next 3 profiles' photos ahead of time so swipes show instantly
+  useEffect(() => {
+    const uris = profiles.slice(0, 4).flatMap(getProfilePhotos);
+    if (uris.length) FastImage.preload(uris.map((uri) => ({ uri })));
+  }, [profiles]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>

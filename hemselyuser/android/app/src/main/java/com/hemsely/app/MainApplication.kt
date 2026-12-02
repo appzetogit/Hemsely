@@ -20,6 +20,8 @@ class MainApplication : Application(), ReactApplication {
           add(PdfPackage())
           // Navigation bar color native module
           add(NavigationBarPackage())
+          // OTP SMS auto-read (SMS User Consent API)
+          add(SmsConsentPackage())
         },
     )
   }

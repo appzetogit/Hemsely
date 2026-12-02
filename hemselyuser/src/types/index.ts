@@ -58,6 +58,7 @@ export interface UserProfile {
   isActive?: boolean;
   isPaused?: boolean;
   showActiveStatus?: boolean;
+  pushNotifications?: boolean;
   isBanned?: boolean;
   banReason?: string;
   lastSeen?: string;

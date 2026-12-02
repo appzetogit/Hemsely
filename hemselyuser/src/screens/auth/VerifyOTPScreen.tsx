@@ -11,7 +11,7 @@ import {
   TouchableWithoutFeedback,
   Keyboard,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/types';
@@ -19,27 +19,29 @@ import { getAuth, onAuthStateChanged } from '@react-native-firebase/auth';
 import { authService } from '../../services/authService';
 import { useAuthStore } from '../../stores/authStore';
 import { socketService } from '../../services/socketService';
+import { smsConsent } from '../../services/smsConsent';
 import { colors } from '../../theme/colors';
 import { BackButton } from '../../components/BackButton';
+
+// Matches backend OTP_EXPIRY_MINUTES (2 min)
+const OTP_VALID_SECONDS = 120;
 
 type VerifyOTPScreenRouteProp = RouteProp<RootStackParamList, 'VerifyOTP'>;
 
 export const VerifyOTPScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<VerifyOTPScreenRouteProp>();
-  const insets = useSafeAreaInsets();
   const { setAuth } = useAuthStore();
 
   const phoneNumber = route.params?.phoneNumber || '';
   const isFirebase = route.params?.provider === 'firebase';
   const verifyingRef = useRef(false);
 
-  const [otp, setOtp] = useState(['', '', '', '', '', '']);
+  const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [resendTimer, setResendTimer] = useState(30);
+  const [resendTimer, setResendTimer] = useState(OTP_VALID_SECONDS);
 
-  const inputRefs = useRef<Array<TextInput | null>>([]);
 
   useEffect(() => {
     if (resendTimer > 0) {
@@ -48,44 +50,12 @@ export const VerifyOTPScreen: React.FC = () => {
     }
   }, [resendTimer]);
 
-  const handleDigitChange = (value: string, index: number) => {
-    const cleanVal = value.replace(/\D/g, '');
-
-    // Handle full paste if user pastes all 6 digits
-    if (cleanVal.length > 1) {
-      const pasted = cleanVal.slice(0, 6).split('');
-      const newOtp = [...otp];
-      pasted.forEach((ch, idx) => {
-        newOtp[idx] = ch;
-      });
-      setOtp(newOtp);
-      if (pasted.length === 6) {
-        verifyOtp(newOtp.join(''));
-      } else {
-        inputRefs.current[Math.min(pasted.length, 5)]?.focus();
-      }
-      return;
-    }
-
-    const newOtp = [...otp];
-    newOtp[index] = cleanVal;
-    setOtp(newOtp);
+  // Single hidden input behind the 6 boxes: paste and SMS autofill land in one go
+  const handleOtpChange = (value: string) => {
+    const code = value.replace(/D/g, '').slice(0, 6);
+    setOtp(code);
     if (error) setError('');
-
-    if (cleanVal && index < 5) {
-      inputRefs.current[index + 1]?.focus();
-    }
-
-    const fullEntered = newOtp.join('');
-    if (fullEntered.length === 6 && !newOtp.includes('')) {
-      verifyOtp(fullEntered);
-    }
-  };
-
-  const handleKeyPress = (e: any, index: number) => {
-    if (e.nativeEvent.key === 'Backspace' && !otp[index] && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    }
+    if (code.length === 6) verifyOtp(code);
   };
 
   const runVerification = async (verify: () => Promise<any>) => {
@@ -134,6 +104,24 @@ export const VerifyOTPScreen: React.FC = () => {
     );
   };
 
+  // Android: read the OTP SMS after the user taps "Allow" (SMS User Consent API).
+  // Re-armed on every resend; the 6-digit code is pulled out of the SMS text.
+  const [smsListenKey, setSmsListenKey] = useState(0);
+  useEffect(() => {
+    if (isFirebase) return;
+    if (smsListenKey > 0) smsConsent.arm(); // first OTP: armed by PhoneInputScreen before sending
+    let active = true;
+    smsConsent
+      .waitCode()
+      .then((code) => active && code && handleOtpChange(code))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFirebase, smsListenKey]);
+  useEffect(() => () => smsConsent.stop(), []);
+
   // Android can verify the number automatically (instant verification / SMS auto-retrieval).
   useEffect(() => {
     if (!isFirebase) return;
@@ -148,12 +136,13 @@ export const VerifyOTPScreen: React.FC = () => {
 
   const handleResend = async () => {
     if (resendTimer > 0) return;
-    setResendTimer(30);
+    setResendTimer(OTP_VALID_SECONDS);
     setError('');
     try {
       if (isFirebase) {
         await authService.sendFirebaseOtp(phoneNumber);
       } else {
+        setSmsListenKey((k) => k + 1);
         await authService.sendOtp(phoneNumber);
       }
     } catch (err: any) {
@@ -161,83 +150,64 @@ export const VerifyOTPScreen: React.FC = () => {
     }
   };
 
+  const timerText = `${Math.floor(resendTimer / 60)}:${String(resendTimer % 60).padStart(2, '0')}`;
+
   return (
     <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom']}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardContainer}
         >
-          {/* Top Bar with Back Button */}
           <View style={styles.topBar}>
             <BackButton fallbackRoute="PhoneInput" />
           </View>
 
-          {/* Center Content */}
           <View style={styles.content}>
-            <Text style={styles.title}>Verify Code</Text>
+            <Text style={styles.title}>Verify</Text>
             <Text style={styles.subtitle}>
-              Enter the 6-digit verification code sent to{'\n'}
-              <Text style={styles.boldPhone}>{phoneNumber}</Text>
+              Please enter the 6-digit code{'\n'}sent to your number
             </Text>
 
-            {/* OTP 6-Box Inputs */}
+            {/* 6 circles; one hidden input on top takes typing, paste and SMS autofill */}
             <View style={styles.otpRow}>
-              {otp.map((digit, idx) => (
-                <TextInput
-                  key={idx}
-                  ref={(ref) => {
-                    inputRefs.current[idx] = ref;
-                  }}
-                  style={[
-                    styles.otpBox,
-                    digit ? styles.otpBoxFilled : null,
-                    error ? styles.otpBoxError : null,
-                  ]}
-                  keyboardType="number-pad"
-                  maxLength={1}
-                  value={digit}
-                  onChangeText={(val) => handleDigitChange(val, idx)}
-                  onKeyPress={(e) => handleKeyPress(e, idx)}
-                  selectTextOnFocus
-                  autoFocus={idx === 0}
-                />
+              {Array.from({ length: 6 }, (_, idx) => (
+                <View key={idx} style={[styles.otpCircle, error ? styles.otpCircleError : null]}>
+                  <Text style={styles.otpDigit}>{otp[idx] || ''}</Text>
+                </View>
               ))}
+              <TextInput
+                style={styles.otpHiddenInput}
+                value={otp}
+                onChangeText={handleOtpChange}
+                keyboardType="number-pad"
+                maxLength={6}
+                textContentType="oneTimeCode"
+                autoComplete="sms-otp"
+                caretHidden
+                autoFocus
+              />
             </View>
 
-            {/* Error Message */}
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-            {/* Resend Timer / Action */}
-            <View style={styles.resendContainer}>
-              {resendTimer > 0 ? (
-                <Text style={styles.resendTimerText}>
-                  Resend code in <Text style={styles.resendSeconds}>{resendTimer}s</Text>
-                </Text>
-              ) : (
-                <TouchableOpacity onPress={handleResend}>
-                  <Text style={styles.resendActiveText}>Resend code</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          </View>
-
-          {/* Bottom Button above system nav */}
-          <View style={[styles.bottomContainer, { paddingBottom: Math.max(insets.bottom, 16) + 16 }]}>
             <TouchableOpacity
-              style={[
-                styles.verifyBtn,
-                otp.join('').length === 6 ? styles.verifyBtnActive : styles.verifyBtnDisabled,
-              ]}
-              disabled={loading || otp.join('').length !== 6}
-              onPress={() => verifyOtp(otp.join(''))}
+              style={[styles.submitBtn, otp.length !== 6 && styles.submitBtnDisabled]}
+              disabled={loading || otp.length !== 6}
+              onPress={() => verifyOtp(otp)}
               activeOpacity={0.85}
             >
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
-                <Text style={styles.verifyBtnText}>Verify</Text>
+                <Text style={styles.submitBtnText}>Submit</Text>
               )}
+            </TouchableOpacity>
+
+            <TouchableOpacity onPress={handleResend} disabled={resendTimer > 0}>
+              <Text style={[styles.resendText, resendTimer > 0 && styles.resendTextDisabled]}>
+                {resendTimer > 0 ? `Resend OTP in ${timerText}` : 'Resend OTP'}
+              </Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -246,6 +216,8 @@ export const VerifyOTPScreen: React.FC = () => {
   );
 };
 
+const CIRCLE = 44;
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -253,70 +225,56 @@ const styles = StyleSheet.create({
   },
   keyboardContainer: {
     flex: 1,
-    justifyContent: 'space-between',
   },
   topBar: {
     paddingHorizontal: 24,
     paddingTop: 12,
   },
-  backBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+  content: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  backArrow: {
-    fontSize: 22,
-    color: '#334155',
-    fontWeight: '600',
-  },
-  content: {
     paddingHorizontal: 24,
-    marginTop: 40,
+    paddingBottom: 60,
   },
   title: {
-    fontSize: 34,
+    fontSize: 32,
     fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.5,
+    color: '#000000',
   },
   subtitle: {
     fontSize: 14,
-    color: '#64748B',
+    color: '#6B7280',
     marginTop: 8,
     lineHeight: 20,
-  },
-  boldPhone: {
-    fontWeight: '700',
-    color: '#0F172A',
+    textAlign: 'center',
   },
   otpRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 36,
+    marginTop: 28,
     gap: 8,
   },
-  otpBox: {
-    flex: 1,
-    height: 60,
-    backgroundColor: '#F8FAFC',
+  otpCircle: {
+    width: CIRCLE,
+    height: CIRCLE,
+    borderRadius: CIRCLE / 2,
     borderWidth: 2,
-    borderColor: '#E2E8F0',
-    borderRadius: 16,
-    textAlign: 'center',
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  otpBoxFilled: {
     borderColor: colors.primary,
-    backgroundColor: '#FAF5FF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  otpBoxError: {
+  otpCircleError: {
     borderColor: '#EF4444',
+  },
+  otpDigit: {
+    fontSize: 20,
+    fontWeight: '500',
+    color: '#000000',
+  },
+  // Covers the whole row so a tap / long-press (paste) anywhere hits it
+  otpHiddenInput: {
+    ...StyleSheet.absoluteFill,
+    opacity: 0,
   },
   errorText: {
     color: '#EF4444',
@@ -325,47 +283,36 @@ const styles = StyleSheet.create({
     marginTop: 14,
     textAlign: 'center',
   },
-  resendContainer: {
-    marginTop: 24,
-    alignItems: 'center',
-  },
-  resendTimerText: {
-    fontSize: 14,
-    color: '#94A3B8',
-  },
-  resendSeconds: {
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  resendActiveText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  bottomContainer: {
-    paddingHorizontal: 24,
-  },
-  verifyBtn: {
-    width: '100%',
-    height: 56,
-    borderRadius: 28,
+  submitBtn: {
+    marginTop: 32,
+    width: 200,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  verifyBtnActive: {
-    backgroundColor: colors.primary,
     shadowColor: colors.primary,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.3,
     shadowRadius: 10,
     elevation: 4,
   },
-  verifyBtnDisabled: {
-    backgroundColor: '#E2E8F0',
+  submitBtnDisabled: {
+    opacity: 0.5,
+    elevation: 0,
   },
-  verifyBtnText: {
+  submitBtnText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  resendText: {
+    marginTop: 18,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#000000',
+  },
+  resendTextDisabled: {
+    color: '#9CA3AF',
   },
 });

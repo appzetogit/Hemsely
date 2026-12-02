@@ -145,6 +145,10 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    pushNotifications: {
+      type: Boolean,
+      default: true,
+    },
     isBanned: {
       type: Boolean,
       default: false,

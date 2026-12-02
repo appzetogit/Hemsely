@@ -91,15 +91,8 @@ export const userService = {
     return response.data;
   },
 
-  requestDeleteOtp: async (userId: string) => {
-    const response = await apiClient.post(`/users/${userId}/request-delete-otp`);
-    return response.data;
-  },
-
-  deleteAccount: async (userId: string, otp: string) => {
-    const response = await apiClient.delete(`/users/${userId}`, {
-      data: { otp },
-    });
+  deleteAccount: async (userId: string) => {
+    const response = await apiClient.delete(`/users/${userId}`);
     return response.data;
   },
 
