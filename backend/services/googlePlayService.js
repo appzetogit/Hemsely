@@ -152,51 +152,28 @@ class GooglePlayService {
     }
 
     try {
-      // First try Subscriptions V2 API for rich subscription state
-      try {
-        const resV2 = await this.publisher.purchases.subscriptionsv2.get({
-          packageName: pkg,
-          token,
-        });
-
-        if (resV2?.data) {
-          const data = resV2.data;
-          const lineItem = data.lineItems?.[0];
-          const expiryDate = lineItem?.expiryTime ? new Date(lineItem.expiryTime) : new Date(Date.now() + 30 * 86400000);
-          const recurring = lineItem?.autoRenewingPlan?.recurringPrice; // user's country price, e.g. { currencyCode: 'USD', units: '9', nanos: 990000000 }
-
-          return {
-            isTest: data.testPurchase !== undefined,
-            orderId: data.latestOrderId || `GPA.${Date.now()}`,
-            packageName: pkg,
-            productId: lineItem?.productId || subscriptionId,
-            subscriptionState: data.subscriptionState || 'SUBSCRIPTION_STATE_ACTIVE',
-            acknowledgementState: data.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED' ? 1 : 0,
-            autoRenewing: lineItem?.autoRenewingPlan?.autoRenewEnabled ?? true,
-            expiryTimeMillis: String(expiryDate.getTime()),
-            purchaseTimeMillis: String(data.startTime ? new Date(data.startTime).getTime() : Date.now()),
-            obfuscatedExternalAccountId: data.externalAccountIdentifiers?.obfuscatedExternalAccountId,
-            offerId: lineItem?.offerDetails?.offerId, // set while the intro (1-unit trial) offer is the active phase
-            priceCurrencyCode: recurring?.currencyCode,
-            priceAmountMicros: recurring ? Number(recurring.units || 0) * 1e6 + Math.round((recurring.nanos || 0) / 1e3) : undefined,            raw: data,
-          };
-        }
-      } catch (v2Err) {
-        console.warn('⚠️ [GooglePlayService] SubscriptionsV2 API fallback to legacy subscriptions.get:', v2Err.message);
-      }
-
-      // Legacy Subscriptions v1 fallback
-      const response = await this.publisher.purchases.subscriptions.get({
-        packageName: pkg,
-        subscriptionId,
-        token,
-      });
+      // Subscriptions v2 only: v1 purchases.subscriptions.get no longer exists in googleapis,
+      // and falling back to it hid the real Google error (e.g. missing Play Console permission).
+      const { data } = await this.publisher.purchases.subscriptionsv2.get({ packageName: pkg, token });
+      const lineItem = data.lineItems?.[0];
+      const expiryDate = lineItem?.expiryTime ? new Date(lineItem.expiryTime) : new Date(Date.now() + 30 * 86400000);
+      const recurring = lineItem?.autoRenewingPlan?.recurringPrice; // user's country price, e.g. { currencyCode: 'USD', units: '9', nanos: 990000000 }
 
       return {
-        ...response.data,
+        isTest: data.testPurchase !== undefined,
+        orderId: data.latestOrderId || `GPA.${Date.now()}`,
         packageName: pkg,
-        productId: subscriptionId,
-        raw: response.data,
+        productId: lineItem?.productId || subscriptionId,
+        subscriptionState: data.subscriptionState || 'SUBSCRIPTION_STATE_ACTIVE',
+        acknowledgementState: data.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED' ? 1 : 0,
+        autoRenewing: lineItem?.autoRenewingPlan?.autoRenewEnabled ?? true,
+        expiryTimeMillis: String(expiryDate.getTime()),
+        purchaseTimeMillis: String(data.startTime ? new Date(data.startTime).getTime() : Date.now()),
+        obfuscatedExternalAccountId: data.externalAccountIdentifiers?.obfuscatedExternalAccountId,
+        offerId: lineItem?.offerDetails?.offerId, // set while the intro (1-unit trial) offer is the active phase
+        priceCurrencyCode: recurring?.currencyCode,
+        priceAmountMicros: recurring ? Number(recurring.units || 0) * 1e6 + Math.round((recurring.nanos || 0) / 1e3) : undefined,
+        raw: data,
       };
     } catch (error) {
       console.error('❌ [GooglePlayService] verifySubscription failed:', error.message);
