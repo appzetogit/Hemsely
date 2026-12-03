@@ -53,6 +53,8 @@ const transactionSchema = new mongoose.Schema(
     },
     packageName: String,
     productId: String,
+    // Why a Play purchase could not be granted (status 'failed'); shown in admin → Transactions.
+    failureReason: String,
   },
   {
     timestamps: true,

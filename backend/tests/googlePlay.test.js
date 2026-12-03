@@ -59,3 +59,101 @@ describe('Google Play verifyPurchase', () => {
     }
   });
 });
+
+import Transaction from '../models/Transaction.js';
+import Entitlement from '../models/Entitlement.js';
+import { verifySubscription, handlePubSubWebhook } from '../controllers/googlePlayController.js';
+import { getSubscriptionUsers } from '../controllers/subscriptionController.js';
+
+const run = (handler, req) =>
+  new Promise((resolve, reject) => {
+    const res = { statusCode: 200, body: null };
+    res.status = (c) => ((res.statusCode = c), res);
+    res.json = (b) => ((res.body = b), resolve(res), res);
+    handler({ query: {}, ...req }, res, reject);
+  });
+
+// Google's real answer for an active 3-day intro-offer (trial) subscription bought from `userId`.
+const trialSub = (userId) => async () => ({
+  orderId: 'GPA.1111-2222-3333-44444',
+  subscriptionState: 'SUBSCRIPTION_STATE_ACTIVE',
+  acknowledgementState: 1,
+  autoRenewing: true,
+  expiryTimeMillis: String(Date.now() + 3 * 86400000),
+  obfuscatedExternalAccountId: String(userId),
+  offerId: 'intro-3day',
+  priceAmountMicros: 499e6,
+});
+
+describe('Google Play subscriptions → admin records', () => {
+  let user;
+  const sub = (body) => run(verifySubscription, { user: { id: String(user._id) }, body });
+  beforeEach(async () => {
+    user = await User.create({ phoneNumber: '9000000003' });
+  });
+  afterEach(() => {
+    delete googlePlayService.verifySubscription; // back to the prototype (mock) method
+  });
+
+  it('records the trial once, shows it in admin, and re-sync is idempotent', async () => {
+    googlePlayService.verifySubscription = trialSub(user._id);
+    const r1 = await sub({ purchaseToken: 'sub-1', productId: 'hemsely_premium_sub' });
+    expect(r1.statusCode).toBe(200);
+    expect(r1.body.user.isPremium).toBe(true);
+    const r2 = await sub({ purchaseToken: 'sub-1', productId: 'hemsely_premium_sub' }); // app restore on next launch
+    expect(r2.body.alreadyProcessed).toBe(true);
+
+    const txns = await Transaction.find({ purchaseToken: 'sub-1' });
+    expect(txns).toHaveLength(1);
+    expect(txns[0].planName).toMatch(/Trial/);
+    expect((await User.findById(user._id)).boostCount).toBe(1);
+
+    const admin = await run(getSubscriptionUsers, {});
+    expect(admin.body.subscriptionUsers).toHaveLength(1);
+    expect(admin.body.subscriptionUsers[0].isTrial).toBe(true);
+  });
+
+  it('a Google error leaves a visible failed row with the reason; a later success clears it', async () => {
+    googlePlayService.verifySubscription = async () => {
+      throw new Error('Google Play Subscription Verification Failed: The current user has insufficient permissions');
+    };
+    const r1 = await sub({ purchaseToken: 'sub-2', productId: 'hemsely_premium_sub' });
+    expect(r1.statusCode).toBe(400);
+    await sub({ purchaseToken: 'sub-2', productId: 'hemsely_premium_sub' }); // retry must not add a 2nd row
+    const failed = await Transaction.find({ purchaseToken: 'sub-2', status: 'failed' });
+    expect(failed).toHaveLength(1);
+    expect(failed[0].failureReason).toMatch(/insufficient permissions/);
+
+    googlePlayService.verifySubscription = trialSub(user._id);
+    expect((await sub({ purchaseToken: 'sub-2', productId: 'hemsely_premium_sub' })).statusCode).toBe(200);
+    expect(await Transaction.countDocuments({ purchaseToken: 'sub-2', status: 'failed' })).toBe(0);
+    expect(await Transaction.countDocuments({ purchaseToken: 'sub-2', status: 'success' })).toBe(1);
+  });
+
+  it('self-heals an Entitlement that was saved without its Transaction', async () => {
+    await Entitlement.create({ user: user._id, packageName: 'com.hemsely.users', productId: 'hemsely_premium_sub', purchaseToken: 'sub-3' });
+    googlePlayService.verifySubscription = trialSub(user._id);
+    await sub({ purchaseToken: 'sub-3', productId: 'hemsely_premium_sub' });
+    expect(await Transaction.countDocuments({ purchaseToken: 'sub-3', status: 'success' })).toBe(1);
+  });
+
+  it('RTDN SUBSCRIPTION_PURCHASED grants a purchase the app never verified', async () => {
+    process.env.GOOGLE_PLAY_WEBHOOK_TOKEN = 'hook';
+    googlePlayService.verifySubscription = trialSub(user._id);
+    const data = Buffer.from(JSON.stringify({
+      packageName: 'com.hemsely.users',
+      subscriptionNotification: { notificationType: 4, purchaseToken: 'sub-4', subscriptionId: 'hemsely_premium_sub' },
+    })).toString('base64');
+    const r = await run(handlePubSubWebhook, { query: { token: 'hook' }, body: { message: { data } } });
+    expect(r.statusCode).toBe(200);
+    expect((await User.findById(user._id)).isPremium).toBe(true);
+    expect(await Transaction.countDocuments({ purchaseToken: 'sub-4', status: 'success' })).toBe(1);
+  });
+
+  it('rejects a subscription bought from another account and records why', async () => {
+    googlePlayService.verifySubscription = trialSub('someone-else');
+    expect((await sub({ purchaseToken: 'sub-5', productId: 'hemsely_premium_sub' })).statusCode).toBe(403);
+    expect((await User.findById(user._id)).isPremium).toBeFalsy();
+    expect(await Transaction.countDocuments({ purchaseToken: 'sub-5', status: 'failed' })).toBe(1);
+  });
+});

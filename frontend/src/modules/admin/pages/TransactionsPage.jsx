@@ -501,6 +501,11 @@ const TransactionsPage = () => {
                                     </TableCell>
                                     <TableCell>
                                         <StatusBadge status={txn.status} />
+                                        {txn.failureReason && (
+                                            <p className="mt-1 max-w-[220px] text-[11px] leading-snug text-danger-600" title={txn.failureReason}>
+                                                {txn.failureReason}
+                                            </p>
+                                        )}
                                     </TableCell>
                                 </TableRow>
                             ))}

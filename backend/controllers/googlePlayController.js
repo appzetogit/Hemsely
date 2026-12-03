@@ -7,6 +7,7 @@ import googlePlayService from '../services/googlePlayService.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
 import { releaseFromQueue } from '../utils/queueService.js';
 import { getOrCreateConfig } from './appConfigController.js';
+import { emitPremiumUpdate } from '../socket/index.js';
 
 // Default Product IDs configured in Google Play Console
 export const GOOGLE_PLAY_CONFIG = {
@@ -103,270 +104,206 @@ export const getConfiguredProducts = asyncHandler(async (req, res) => {
   });
 });
 
+const VALID_SUB_STATES = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD', 'SUBSCRIPTION_STATE_CANCELED'];
+
+// CANCELED = auto-renew off but still paid up until expiry. Always trust Google's expiry
+// (license-tester periods are only minutes long).
+const isActiveSubscription = (v) =>
+  VALID_SUB_STATES.includes(v.subscriptionState || 'SUBSCRIPTION_STATE_ACTIVE') &&
+  parseInt(v.expiryTimeMillis, 10) > Date.now();
+
+const buyerFields = (user, userId) => ({
+  userName: [user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Hemsely User',
+  userEmail: user?.email || `${user?.phoneNumber || userId}@hemsely.com`,
+  userPhone: user?.phoneNumber || '',
+});
+
+// The app sets obfuscatedAccountId = our userId when it opens the Play sheet, so Google's own
+// purchase data tells us who bought — used by the webhook for purchases the app never got verified.
+const findPurchaser = async (verification) => {
+  const id = verification?.obfuscatedExternalAccountId;
+  return /^[a-f\d]{24}$/i.test(id || '') ? User.findById(id) : null;
+};
+
 /**
- * @desc Verify Google Play Subscription and Grant Premium Access
- * @route POST /api/google-play/verify-subscription
- * @access Private/User
+ * Leaves one visible 'failed' row per purchaseToken in admin → Transactions with the reason
+ * (Google API/permission error, pending UPI mandate, wrong account...). Deleted as soon as that
+ * token is granted. Never throws, so it can't mask the original error.
  */
-export const verifySubscription = asyncHandler(async (req, res) => {
-  const userId = req.user?._id || req.user?.id;
-  const {
-    purchaseToken,
-    productId = GOOGLE_PLAY_CONFIG.PREMIUM_SUBSCRIPTION_ID,
-    packageName = GOOGLE_PLAY_CONFIG.PACKAGE_NAME,
-    orderId,
-  } = req.body;
-
-  if (!purchaseToken) {
-    return res.status(400).json({
-      success: false,
-      message: 'purchaseToken is required for Google Play verification',
-    });
-  }
-
-  const user = await User.findById(userId);
-  if (!user) {
-    return res.status(404).json({ success: false, message: 'User not found' });
-  }
-
-  // Find matching plan in DB to accurately calculate duration and price
-  const plan = await Plan.findOne({
-    $or: [
-      { productId },
-      { slug: productId.replace('hemsely_premium_', '') },
-      { name: new RegExp(productId.replace('hemsely_premium_', ''), 'i') }
-    ]
-  }) || await Plan.findOne({ isSystemPlan: true, durationDays: productId.includes('week') ? 7 : productId.includes('3month') ? 90 : 30 });
-
-  const prodLower = (productId || '').toLowerCase();
-  const planDurationDays = plan?.durationDays || (
-    prodLower.includes('week') || prodLower.includes('7day') ? 7 :
-    prodLower.includes('3month') || prodLower.includes('90day') ? 90 :
-    prodLower.includes('6month') || prodLower.includes('180day') ? 180 :
-    prodLower.includes('year') || prodLower.includes('365day') ? 365 : 30
-  );
-  const planAmount = plan?.price || (planDurationDays === 7 ? 199 : planDurationDays === 90 ? 1199 : 499);
-  const planDisplayName = plan?.name ? `Premium (${plan.name})` : (
-    planDurationDays === 7 ? 'Premium (1 Week)' :
-    planDurationDays === 90 ? 'Premium (3 Months)' :
-    planDurationDays === 180 ? 'Premium (6 Months)' :
-    planDurationDays === 365 ? 'Premium (1 Year)' :
-    'Premium (1 Month)'
-  );
-
-  // 1. Anti-replay check: a purchase token belongs to exactly one account
-  const existingEntitlement = await Entitlement.findOne({ purchaseToken });
-  if (existingEntitlement && String(existingEntitlement.user) !== String(userId)) {
-    return res.status(409).json({
-      success: false,
-      message: 'This Google Play purchase token has already been claimed by another account.',
-    });
-  }
-
-  // 2. Call Google Play Developer API to verify purchase status
-  let verification;
+const recordFailedPurchase = async (userId, purchaseToken, productId, reason) => {
   try {
-    verification = await googlePlayService.verifySubscription(packageName, productId, purchaseToken);
-  } catch (apiErr) {
-    console.error('❌ Google Play subscription verification error:', apiErr.message);
-    return res.status(400).json({
-      success: false,
-      message: apiErr.message || 'Failed to verify subscription with Google Play',
-    });
+    const user = await User.findById(userId).select('firstName lastName email phoneNumber').lean();
+    const boosts = BOOST_PRODUCTS[productId];
+    await Transaction.updateOne(
+      { purchaseToken, status: 'failed' },
+      {
+        $set: { failureReason: String(reason || 'Unknown error').slice(0, 500) },
+        $setOnInsert: {
+          transactionId: `GP_FAIL_${Date.now()}_${String(userId).slice(-6)}`,
+          user: userId,
+          ...buyerFields(user, userId),
+          planName: boosts ? `${boosts} Profile Boost (not granted)` : `Premium - ${productId} (not granted)`,
+          amount: 0,
+          gateway: 'google_play',
+          gatewayPaymentId: purchaseToken.slice(0, 32),
+          packageName: googlePlayService.getPackageName(),
+          productId,
+        },
+      },
+      { upsert: true }
+    );
+  } catch (err) {
+    console.error('❌ [Google Play] Could not record failed purchase:', err.message);
   }
+};
 
-  // Purchase must have been made from this account (app sets obfuscatedAccountId = userId)
-  if (!verification.isMock && verification.obfuscatedExternalAccountId !== String(userId)) {
-    return res.status(403).json({ success: false, message: 'Subscription does not belong to this account.' });
-  }
-
-  // Always trust Google's expiry (license-tester periods are only minutes long).
-  // CANCELED = auto-renew off but still paid up until expiry.
+/**
+ * Grants or re-syncs a Google-verified, active Play subscription. Idempotent per purchaseToken:
+ * the app (purchase + restore on every launch) and the RTDN webhook may all call it for the same
+ * token. Self-healing: if an earlier call saved the Entitlement but died before the Transaction,
+ * the missing Transaction (what admin → Subscription Users reads) is created on the next call.
+ */
+const applySubscription = async ({ user, productId, packageName, purchaseToken, verification }) => {
+  const userId = user._id;
+  const pkg = googlePlayService.getPackageName(packageName);
   const expiryDate = new Date(parseInt(verification.expiryTimeMillis, 10));
-  const subState = verification.subscriptionState || 'SUBSCRIPTION_STATE_ACTIVE';
-  const VALID_STATES = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD', 'SUBSCRIPTION_STATE_CANCELED'];
-  if (!VALID_STATES.includes(subState) || !(expiryDate.getTime() > Date.now())) {
-    return res.status(400).json({
-      success: false,
-      message: 'The Google Play subscription is not active.',
-      subscriptionState: subState,
-      expiryDate,
-    });
+  const syncState = {
+    subscriptionState: verification.subscriptionState || 'SUBSCRIPTION_STATE_ACTIVE',
+    expiryTime: expiryDate,
+    autoRenewing: verification.autoRenewing ?? true,
+  };
+
+  // Unacknowledged subscriptions are auto-refunded by Google after 3 days.
+  if (verification.acknowledgementState !== 1) {
+    try {
+      await googlePlayService.acknowledgeSubscription(pkg, productId, purchaseToken, String(userId));
+    } catch (ackErr) {
+      console.warn('⚠️ Subscription acknowledgment notice:', ackErr.message);
+    }
   }
 
-  // 3. Acknowledge the subscription with Google Play (unacknowledged purchases are auto-refunded after 3 days)
-  try {
-    await googlePlayService.acknowledgeSubscription(packageName, productId, purchaseToken, String(userId));
-  } catch (ackErr) {
-    console.warn('⚠️ Subscription acknowledgment notice:', ackErr.message);
+  let entitlement = await Entitlement.findOne({ purchaseToken });
+  const firstGrant = !entitlement;
+  if (entitlement) {
+    Object.assign(entitlement, syncState);
+    await entitlement.save();
+  } else {
+    try {
+      entitlement = await Entitlement.create({
+        user: userId,
+        platform: 'google_play',
+        packageName: pkg,
+        productId,
+        purchaseToken,
+        orderId: verification.orderId || `GPA.${Date.now()}`,
+        productType: 'subscription',
+        purchaseState: 'PURCHASED',
+        acknowledgementState: 'ACKNOWLEDGED',
+        ...syncState,
+        purchaseTime: verification.purchaseTimeMillis ? new Date(parseInt(verification.purchaseTimeMillis, 10)) : new Date(),
+        environment: verification.isTest ? 'test' : 'production',
+        rawVerificationData: verification.raw || verification,
+      });
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      return applySubscription({ user, productId, packageName, purchaseToken, verification }); // lost a race: just sync
+    }
+  }
+
+  // An active intro offer = the trial (price + length set per country in Play Console).
+  const isTrial = Boolean(verification.offerId);
+  const trialDays = Math.max(1, Math.round((expiryDate.getTime() - Date.now()) / 86400000));
+
+  let transaction = await Transaction.findOne({ purchaseToken, status: 'success' }).sort({ createdAt: 1 });
+  if (!transaction) {
+    const plan = await Plan.findOne({ productId }) ||
+      await Plan.findOne({ isSystemPlan: true, durationDays: productId.includes('week') ? 7 : productId.includes('3month') ? 90 : 30 });
+    const planDurationDays = plan?.durationDays || 30;
+    const planName = isTrial
+      ? `Premium Trial (${trialDays} Days)`
+      : plan?.name ? `Premium (${plan.name})` : 'Premium (1 Month)';
+    const paid = await googlePlayService.getOrderTotal(pkg, verification.orderId);
+    try {
+      transaction = await Transaction.create({
+        // orderId is unique per Google order → a concurrent duplicate hits the unique index.
+        transactionId: `GP_SUB_${verification.orderId || purchaseToken.slice(-20)}`,
+        subscriptionId: `SUB_${productId.toUpperCase()}_${String(userId).slice(-6)}`,
+        user: userId,
+        ...buyerFields(user, userId),
+        plan: plan?._id,
+        planName,
+        durationDays: isTrial ? trialDays : planDurationDays,
+        amount: paid?.amount ?? (isTrial ? 9 : verification.priceAmountMicros ? verification.priceAmountMicros / 1e6 : plan?.price ?? 499),
+        currency: paid?.currency || verification.priceCurrencyCode || 'INR',
+        status: 'success',
+        gateway: 'google_play',
+        gatewayOrderId: verification.orderId,
+        gatewayPaymentId: purchaseToken.slice(0, 32),
+        purchaseToken,
+        packageName: pkg,
+        productId,
+      });
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      transaction = await Transaction.findOne({ purchaseToken, status: 'success' });
+    }
   }
 
   // Never shorten a longer premium the user already has (e.g. a prepaid pass).
   const currentExpiry = user.premiumExpiry ? new Date(user.premiumExpiry).getTime() : 0;
-  const premiumExpiry = new Date(Math.max(expiryDate.getTime(), currentExpiry));
-  const syncState = { subscriptionState: subState, expiryTime: expiryDate, autoRenewing: verification.autoRenewing ?? true };
+  const update = { isPremium: true, premiumExpiry: new Date(Math.max(expiryDate.getTime(), currentExpiry)) };
+  if (firstGrant) update.$inc = { boostCount: 1 }; // 1 free boost with a new subscription
+  const updatedUser = await User.findByIdAndUpdate(userId, update, { new: true });
 
-  // 4. Known token (app restores on every launch, or a duplicate request): only re-sync expiry.
-  //    No new Transaction / boost / notification.
-  const syncOnly = async (entitlement) => {
-    Object.assign(entitlement, syncState);
-    await entitlement.save();
-    const syncedUser = await User.findByIdAndUpdate(userId, { isPremium: true, premiumExpiry }, { new: true });
-    return res.status(200).json({ success: true, alreadyProcessed: true, message: 'Subscription synced', user: syncedUser, entitlement });
-  };
-  if (existingEntitlement) return syncOnly(existingEntitlement);
+  await Transaction.deleteMany({ purchaseToken, status: 'failed' });
 
-  // 5. First grant — unique purchaseToken index guarantees only one request gets here.
-  let entitlement;
-  try {
-    entitlement = await Entitlement.create({
-      user: userId,
-      platform: 'google_play',
-      packageName: googlePlayService.getPackageName(packageName),
-      productId,
-      purchaseToken,
-      orderId: verification.orderId || orderId || `GPA.${Date.now()}`,
-      productType: 'subscription',
-      purchaseState: 'PURCHASED',
-      acknowledgementState: 'ACKNOWLEDGED',
-      ...syncState,
-      purchaseTime: verification.purchaseTimeMillis ? new Date(parseInt(verification.purchaseTimeMillis, 10)) : new Date(),
-      environment: verification.isTest ? 'test' : 'production',
-      rawVerificationData: verification.raw || verification,
-    });
-  } catch (err) {
-    if (err.code === 11000) return syncOnly(await Entitlement.findOne({ purchaseToken }));
-    throw err;
+  if (firstGrant) {
+    await releaseFromQueue(userId);
+    try {
+      await Notification.create({
+        user: userId,
+        type: 'system',
+        title: isTrial ? 'Premium Trial Started! 🎉' : 'Premium Subscription Activated! 🎉',
+        message: isTrial
+          ? `Your ${trialDays}-day Premium trial is active until ${expiryDate.toLocaleDateString()}. Your plan renews automatically after that.`
+          : `Your Google Play Premium subscription is active until ${expiryDate.toLocaleDateString()}. Enjoy all VIP features!`,
+      });
+    } catch (_) {}
   }
+  emitPremiumUpdate(updatedUser); // opens the paywall live when the grant came from the webhook
 
-  // 6. Transaction audit record. An active intro offer = the trial (price + length set per country in Play Console).
-  const isTrial = Boolean(verification.offerId);
-  const trialDays = Math.max(1, Math.round((expiryDate.getTime() - Date.now()) / 86400000));
-  const paid = await googlePlayService.getOrderTotal(packageName, verification.orderId);
-  const userName = [user.firstName, user.lastName].filter(Boolean).join(' ') || 'Hemsely User';
-  const transaction = await Transaction.create({
-    transactionId: `GP_SUB_${Date.now()}`,
-    subscriptionId: `SUB_${productId.toUpperCase()}_${String(userId).slice(-6)}`,
-    user: userId,
-    userName,
-    userEmail: user.email || `${user.phoneNumber || userId}@hemsely.com`,
-    userPhone: user.phoneNumber || '',
-    plan: plan?._id,
-    planName: isTrial ? `Premium Trial (${trialDays} Days)` : planDisplayName,
-    durationDays: isTrial ? trialDays : planDurationDays,
-    amount: paid?.amount ?? (isTrial ? 9 : verification.priceAmountMicros ? verification.priceAmountMicros / 1000000 : planAmount),
-    currency: paid?.currency || verification.priceCurrencyCode || 'INR',
-    status: 'success',
-    gateway: 'google_play',
-    gatewayOrderId: verification.orderId || orderId,
-    gatewayPaymentId: purchaseToken.slice(0, 32),
-    purchaseToken,
-    packageName: googlePlayService.getPackageName(packageName),
-    productId,
-  });
-
-  // 7. Activate Premium on User Profile & grant 1 free boost
-  const updatedUser = await User.findByIdAndUpdate(
-    userId,
-    { isPremium: true, premiumExpiry, $inc: { boostCount: 1 } },
-    { new: true, runValidators: true }
-  );
-
-  // Release user from Gender Queue if active
-  await releaseFromQueue(userId);
-
-  // 8. Send In-App Notification
-  try {
-    await Notification.create({
-      user: userId,
-      type: 'system',
-      title: isTrial ? 'Premium Trial Started! 🎉' : 'Premium Subscription Activated! 🎉',
-      message: isTrial
-        ? `Your ${trialDays}-day Premium trial is active until ${expiryDate.toLocaleDateString()}. Your plan renews automatically after that.`
-        : `Your Google Play Premium subscription is active until ${expiryDate.toLocaleDateString()}. Enjoy all VIP features!`,
-    });
-  } catch (_) {}
-
-  res.status(200).json({
-    success: true,
-    message: 'Google Play subscription verified and Premium activated successfully!',
-    user: updatedUser,
-    entitlement,
-    transaction,
-  });
-});
+  return { user: updatedUser, entitlement, transaction, firstGrant };
+};
 
 /**
- * @desc Verify a Google Play one-time purchase (Premium pass or Boost pack) and grant it.
- *       Premium passes are prepaid consumables: each purchase extends premiumExpiry.
- * @route POST /api/google-play/verify-purchase
- * @access Private/User
+ * Consumes a Google-verified one-time product (Premium pass or Boost pack) and grants it once.
+ * Premium passes are prepaid: each purchase extends premiumExpiry.
+ * Returns { ok, user, alreadyProcessed, planName } or { ok: false, message, reason }.
  */
-export const verifyPurchase = asyncHandler(async (req, res) => {
-  const userId = String(req.user?._id || req.user?.id);
-  const { purchaseToken, productId } = req.body;
-  const packageName = googlePlayService.getPackageName();
-
-  if (!purchaseToken || !productId) {
-    return res.status(400).json({ success: false, message: 'Both purchaseToken and productId are required' });
-  }
-
-  // 1. Resolve what this product grants
+const applyProduct = async ({ user, productId, packageName, purchaseToken, verification }) => {
+  const userId = String(user._id);
+  const pkg = googlePlayService.getPackageName(packageName);
   const boostCount = BOOST_PRODUCTS[productId];
   const plan = boostCount ? null : await Plan.findOne({ productId });
-  if (!boostCount && !plan) {
-    return res.status(400).json({ success: false, message: `Unknown product: ${productId}` });
-  }
+  if (!boostCount && !plan) return { ok: false, message: `Unknown product: ${productId}` };
 
-  const user = await User.findById(userId);
-  if (!user) {
-    return res.status(404).json({ success: false, message: 'User not found' });
-  }
+  const alreadyGranted = async () => ({ ok: true, alreadyProcessed: true, user: await User.findById(userId) });
 
-  // Already granted? Return idempotently so the app can finish the transaction.
-  const existing = await Entitlement.findOne({ purchaseToken });
-  if (existing) {
-    if (String(existing.user) !== userId) {
-      return res.status(409).json({ success: false, message: 'This purchase belongs to another account.' });
-    }
-    return res.status(200).json({ success: true, alreadyProcessed: true, message: 'Purchase already applied', user });
-  }
-
-  // 2. Verify with Google
-  let verification;
-  try {
-    verification = await googlePlayService.verifyProduct(packageName, productId, purchaseToken);
-  } catch (apiErr) {
-    return res.status(400).json({ success: false, message: apiErr.message || 'Failed to verify purchase with Google Play' });
-  }
-
-  if (verification.purchaseState !== 0) {
-    return res.status(400).json({
-      success: false,
-      pending: verification.purchaseState === 2,
-      message: verification.purchaseState === 2 ? 'Payment is still pending.' : 'Purchase was canceled.',
-    });
-  }
-
-  // Purchase must have been made from this account (app sets obfuscatedAccountIdAndroid = userId)
-  if (!verification.isMock && verification.obfuscatedExternalAccountId !== userId) {
-    return res.status(403).json({ success: false, message: 'Purchase does not belong to this account.' });
-  }
-
-  // 3. Consume on Google (makes it re-purchasable and stops the 3-day auto-refund). Don't grant if this fails.
+  // Consume on Google (makes it re-purchasable and stops the 3-day auto-refund). Don't grant if this fails.
   if (verification.consumptionState !== 1) {
-    const consumed = await googlePlayService.consumeProduct(packageName, productId, purchaseToken);
+    const consumed = await googlePlayService.consumeProduct(pkg, productId, purchaseToken);
     if (!consumed.success) {
-      return res.status(502).json({ success: false, message: 'Could not finalize purchase with Google Play. Please retry.' });
+      if (await Entitlement.exists({ purchaseToken })) return alreadyGranted(); // app + webhook raced
+      return { ok: false, message: 'Could not finalize purchase with Google Play. Please retry.', reason: `Consume failed: ${consumed.error}` };
     }
   }
 
-  // 4. Atomic claim — unique purchaseToken index guarantees only one request grants.
+  // Atomic claim — unique purchaseToken index guarantees only one request grants.
   try {
     await Entitlement.create({
       user: userId,
       platform: 'google_play',
-      packageName,
+      packageName: pkg,
       productId,
       purchaseToken,
       orderId: verification.orderId,
@@ -379,21 +316,17 @@ export const verifyPurchase = asyncHandler(async (req, res) => {
       rawVerificationData: verification.raw || verification,
     });
   } catch (err) {
-    if (err.code === 11000) {
-      const fresh = await User.findById(userId);
-      return res.status(200).json({ success: true, alreadyProcessed: true, message: 'Purchase already applied', user: fresh });
-    }
+    if (err.code === 11000) return alreadyGranted();
     throw err;
   }
 
-  // 5. Grant
   let update;
   let planName;
   let amount;
   if (plan) {
-    const now = Date.now();
-    const current = user.premiumExpiry ? new Date(user.premiumExpiry).getTime() : 0;
-    const premiumExpiry = new Date(Math.max(now, current) + plan.durationDays * 86400000);
+    const fresh = await User.findById(userId).select('premiumExpiry').lean();
+    const current = fresh?.premiumExpiry ? new Date(fresh.premiumExpiry).getTime() : 0;
+    const premiumExpiry = new Date(Math.max(Date.now(), current) + plan.durationDays * 86400000);
     update = { isPremium: true, premiumExpiry, $inc: { boostCount: 1 } };
     planName = `Premium (${plan.name})`;
     amount = plan.price;
@@ -408,15 +341,13 @@ export const verifyPurchase = asyncHandler(async (req, res) => {
   if (plan) await releaseFromQueue(userId);
 
   // Record what the buyer actually paid in their country (e.g. $4.99), not the INR admin price.
-  const local = await googlePlayService.getOrderTotal(packageName, verification.orderId);
+  const local = await googlePlayService.getOrderTotal(pkg, verification.orderId);
 
   await Transaction.create({
     transactionId: `GP_${plan ? 'SUB' : 'BST'}_${Date.now()}`,
     subscriptionId: `${productId.toUpperCase()}_${userId.slice(-6)}`,
     user: userId,
-    userName: [user.firstName, user.lastName].filter(Boolean).join(' ') || 'Hemsely User',
-    userEmail: user.email || `${user.phoneNumber || userId}@hemsely.com`,
-    userPhone: user.phoneNumber || '',
+    ...buyerFields(user, userId),
     plan: plan?._id,
     planName,
     durationDays: plan?.durationDays,
@@ -427,9 +358,10 @@ export const verifyPurchase = asyncHandler(async (req, res) => {
     gatewayOrderId: verification.orderId,
     gatewayPaymentId: purchaseToken.slice(0, 32),
     purchaseToken,
-    packageName,
+    packageName: pkg,
     productId,
   });
+  await Transaction.deleteMany({ purchaseToken, status: 'failed' });
 
   try {
     await Notification.create({
@@ -441,8 +373,153 @@ export const verifyPurchase = asyncHandler(async (req, res) => {
         : `${boostCount} Profile Boost(s) added to your account.`,
     });
   } catch (_) {}
+  emitPremiumUpdate(updatedUser);
 
-  res.status(200).json({ success: true, message: `${planName} activated!`, user: updatedUser });
+  return { ok: true, user: updatedUser, planName };
+};
+
+/**
+ * @desc Verify Google Play Subscription and Grant Premium Access
+ * @route POST /api/google-play/verify-subscription
+ * @access Private/User
+ */
+export const verifySubscription = asyncHandler(async (req, res) => {
+  const userId = String(req.user?._id || req.user?.id);
+  const {
+    purchaseToken,
+    productId = GOOGLE_PLAY_CONFIG.PREMIUM_SUBSCRIPTION_ID,
+    packageName = GOOGLE_PLAY_CONFIG.PACKAGE_NAME,
+  } = req.body;
+
+  if (!purchaseToken) {
+    return res.status(400).json({ success: false, message: 'purchaseToken is required for Google Play verification' });
+  }
+
+  const user = await User.findById(userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'User not found' });
+  }
+
+  // Anti-replay: a purchase token belongs to exactly one account
+  const claimed = await Entitlement.findOne({ purchaseToken }).select('user').lean();
+  if (claimed && String(claimed.user) !== userId) {
+    return res.status(409).json({
+      success: false,
+      message: 'This Google Play purchase token has already been claimed by another account.',
+    });
+  }
+
+  const fail = async (status, message, extra = {}) => {
+    console.error(`❌ [Google Play] Subscription not granted for user ${userId}: ${message}`);
+    await recordFailedPurchase(userId, purchaseToken, productId, message);
+    return res.status(status).json({ success: false, message, ...extra });
+  };
+
+  let verification;
+  try {
+    verification = await googlePlayService.verifySubscription(packageName, productId, purchaseToken);
+  } catch (apiErr) {
+    return fail(400, apiErr.message || 'Failed to verify subscription with Google Play');
+  }
+
+  // Purchase must have been made from this account (app sets obfuscatedAccountId = userId)
+  if (!verification.isMock && verification.obfuscatedExternalAccountId !== userId) {
+    return fail(403, 'Subscription does not belong to this account.');
+  }
+
+  if (!isActiveSubscription(verification)) {
+    const subscriptionState = verification.subscriptionState || 'UNKNOWN';
+    const pending = subscriptionState === 'SUBSCRIPTION_STATE_PENDING';
+    return fail(
+      400,
+      pending
+        ? 'Payment is pending at Google Play. Premium activates automatically once it completes.'
+        : `The Google Play subscription is not active (${subscriptionState}).`,
+      { pending, subscriptionState }
+    );
+  }
+
+  const { user: updatedUser, entitlement, transaction, firstGrant } = await applySubscription({
+    user,
+    productId,
+    packageName,
+    purchaseToken,
+    verification,
+  });
+
+  res.status(200).json({
+    success: true,
+    alreadyProcessed: !firstGrant,
+    message: firstGrant ? 'Google Play subscription verified and Premium activated successfully!' : 'Subscription synced',
+    user: updatedUser,
+    entitlement,
+    transaction,
+  });
+});
+
+/**
+ * @desc Verify a Google Play one-time purchase (Premium pass or Boost pack) and grant it.
+ * @route POST /api/google-play/verify-purchase
+ * @access Private/User
+ */
+export const verifyPurchase = asyncHandler(async (req, res) => {
+  const userId = String(req.user?._id || req.user?.id);
+  const { purchaseToken, productId } = req.body;
+  const packageName = googlePlayService.getPackageName();
+
+  if (!purchaseToken || !productId) {
+    return res.status(400).json({ success: false, message: 'Both purchaseToken and productId are required' });
+  }
+  if (!BOOST_PRODUCTS[productId] && !(await Plan.exists({ productId }))) {
+    return res.status(400).json({ success: false, message: `Unknown product: ${productId}` });
+  }
+
+  const user = await User.findById(userId);
+  if (!user) {
+    return res.status(404).json({ success: false, message: 'User not found' });
+  }
+
+  // Already granted? Return idempotently so the app can finish the transaction.
+  const existing = await Entitlement.findOne({ purchaseToken }).select('user').lean();
+  if (existing) {
+    if (String(existing.user) !== userId) {
+      return res.status(409).json({ success: false, message: 'This purchase belongs to another account.' });
+    }
+    return res.status(200).json({ success: true, alreadyProcessed: true, message: 'Purchase already applied', user });
+  }
+
+  const fail = async (status, message, extra = {}, reason = message) => {
+    console.error(`❌ [Google Play] Purchase ${productId} not granted for user ${userId}: ${reason}`);
+    await recordFailedPurchase(userId, purchaseToken, productId, reason);
+    return res.status(status).json({ success: false, message, ...extra });
+  };
+
+  let verification;
+  try {
+    verification = await googlePlayService.verifyProduct(packageName, productId, purchaseToken);
+  } catch (apiErr) {
+    return fail(400, apiErr.message || 'Failed to verify purchase with Google Play');
+  }
+
+  if (verification.purchaseState !== 0) {
+    const pending = verification.purchaseState === 2;
+    return fail(400, pending ? 'Payment is still pending.' : 'Purchase was canceled.', { pending });
+  }
+
+  // Purchase must have been made from this account (app sets obfuscatedAccountIdAndroid = userId)
+  if (!verification.isMock && verification.obfuscatedExternalAccountId !== userId) {
+    return fail(403, 'Purchase does not belong to this account.');
+  }
+
+  const result = await applyProduct({ user, productId, packageName, purchaseToken, verification });
+  if (!result.ok) return fail(502, result.message, {}, result.reason || result.message);
+
+  res.status(200).json({
+    success: true,
+    alreadyProcessed: Boolean(result.alreadyProcessed),
+    message: result.alreadyProcessed ? 'Purchase already applied' : `${result.planName} activated!`,
+    user: result.user,
+  });
 });
 
 /**
@@ -569,76 +646,68 @@ export const handlePubSubWebhook = asyncHandler(async (req, res) => {
 
   // Handle Subscription Notification
   if (notification.subscriptionNotification) {
-    const subNotif = notification.subscriptionNotification;
-    const { notificationType, purchaseToken, subscriptionId } = subNotif;
+    const { notificationType, purchaseToken, subscriptionId } = notification.subscriptionNotification;
     const typeLabel = RTDN_NOTIFICATION_TYPES[notificationType] || `UNKNOWN_TYPE_${notificationType}`;
 
     console.log(`🔄 [Google Play RTDN] Processing Subscription event: ${typeLabel} for product: ${subscriptionId}`);
 
     const entitlement = await Entitlement.findOne({ purchaseToken });
 
-    if (entitlement && entitlement.user) {
+    // 1: RECOVERED, 2: RENEWED, 4: PURCHASED, 7: RESTARTED — re-read the truth from Google and grant.
+    // Also covers purchases the app never got verified (no local Entitlement yet): the buyer is
+    // identified from Google's obfuscatedExternalAccountId, so nobody waits for an app relaunch.
+    if ([1, 2, 4, 7].includes(notificationType)) {
+      try {
+        const verification = await googlePlayService.verifySubscription(notification.packageName, subscriptionId, purchaseToken);
+        const user = entitlement ? await User.findById(entitlement.user) : await findPurchaser(verification);
+
+        if (!user) {
+          console.warn(`⚠️ [Google Play RTDN] ${typeLabel}: no matching user for purchaseToken ${purchaseToken}`);
+        } else if (!isActiveSubscription(verification)) {
+          console.warn(`⚠️ [Google Play RTDN] ${typeLabel}: subscription not active (${verification.subscriptionState}) for user ${user._id}`);
+        } else {
+          const { user: renewedUser } = await applySubscription({
+            user,
+            productId: subscriptionId,
+            packageName: notification.packageName,
+            purchaseToken,
+            verification,
+          });
+
+          // Each autopay charge gets one revenue record (Pub/Sub may redeliver — dedupe on orderId).
+          if (notificationType === 2 && verification.orderId &&
+              !(await Transaction.exists({ gatewayOrderId: verification.orderId }))) {
+            const paid = await googlePlayService.getOrderTotal(notification.packageName, verification.orderId);
+            await Transaction.create({
+              transactionId: `GP_RENEW_${verification.orderId}`,
+              subscriptionId: `SUB_${String(subscriptionId).toUpperCase()}_${String(user._id).slice(-6)}`,
+              user: user._id,
+              ...buyerFields(renewedUser, user._id),
+              planName: 'Premium (1 Month, Autopay)',
+              durationDays: 30,
+              amount: paid?.amount ?? (verification.priceAmountMicros ? verification.priceAmountMicros / 1e6 : SUBSCRIPTION_RENEWAL_PRICE),
+              currency: paid?.currency || verification.priceCurrencyCode || 'INR',
+              status: 'success',
+              gateway: 'google_play',
+              gatewayOrderId: verification.orderId,
+              gatewayPaymentId: purchaseToken.slice(0, 32),
+              purchaseToken,
+              packageName: notification.packageName,
+              productId: subscriptionId,
+            });
+          }
+
+          console.log(`✅ [Google Play RTDN] ${typeLabel}: premium active for user ${user._id} until ${renewedUser.premiumExpiry?.toISOString()}`);
+        }
+      } catch (renewErr) {
+        console.error(`❌ [Google Play RTDN] Failed to process ${typeLabel}:`, renewErr.message);
+      }
+    } else if (!entitlement) {
+      console.warn(`⚠️ [Google Play RTDN] No local Entitlement record found for purchaseToken: ${purchaseToken}`);
+    } else {
       const userId = entitlement.user;
 
       switch (notificationType) {
-        // 1: SUBSCRIPTION_RECOVERED, 2: SUBSCRIPTION_RENEWED, 4: SUBSCRIPTION_PURCHASED, 7: SUBSCRIPTION_RESTARTED
-        case 1:
-        case 2:
-        case 4:
-        case 7: {
-          try {
-            const verification = await googlePlayService.verifySubscription(
-              notification.packageName,
-              subscriptionId,
-              purchaseToken
-            );
-
-            const newExpiry = verification.expiryTimeMillis
-              ? new Date(parseInt(verification.expiryTimeMillis, 10))
-              : new Date(Date.now() + 30 * 86400000);
-
-            entitlement.subscriptionState = 'SUBSCRIPTION_STATE_ACTIVE';
-            entitlement.expiryTime = newExpiry;
-            entitlement.autoRenewing = verification.autoRenewing ?? true;
-            await entitlement.save();
-
-            const renewedUser = await User.findByIdAndUpdate(userId, {
-              isPremium: true,
-              premiumExpiry: newExpiry,
-            }, { new: true });
-
-            // Each autopay charge gets one revenue record (Pub/Sub may redeliver — dedupe on orderId).
-            if (notificationType === 2 && renewedUser && verification.orderId &&
-                !(await Transaction.exists({ gatewayOrderId: verification.orderId }))) {
-              const paid = await googlePlayService.getOrderTotal(notification.packageName, verification.orderId);
-              await Transaction.create({
-                transactionId: `GP_RENEW_${Date.now()}`,
-                subscriptionId: `SUB_${String(subscriptionId).toUpperCase()}_${String(userId).slice(-6)}`,
-                user: userId,
-                userName: [renewedUser.firstName, renewedUser.lastName].filter(Boolean).join(' ') || 'Hemsely User',
-                userEmail: renewedUser.email || `${renewedUser.phoneNumber || userId}@hemsely.com`,
-                userPhone: renewedUser.phoneNumber || '',
-                planName: 'Premium (1 Month, Autopay)',
-                durationDays: 30,
-                amount: paid?.amount ?? (verification.priceAmountMicros ? verification.priceAmountMicros / 1e6 : SUBSCRIPTION_RENEWAL_PRICE),
-                currency: paid?.currency || verification.priceCurrencyCode || 'INR',
-                status: 'success',
-                gateway: 'google_play',
-                gatewayOrderId: verification.orderId,
-                gatewayPaymentId: purchaseToken.slice(0, 32),
-                purchaseToken,
-                packageName: notification.packageName,
-                productId: subscriptionId,
-              });
-            }
-
-            console.log(`✅ [Google Play RTDN] Subscription active/renewed for user ${userId} until ${newExpiry.toISOString()}`);
-          } catch (renewErr) {
-            console.error('❌ [Google Play RTDN] Failed to refresh renewed subscription:', renewErr.message);
-          }
-          break;
-        }
-
         // 3: SUBSCRIPTION_CANCELED (User canceled auto-renew; remains active until current period end)
         case 3: {
           entitlement.autoRenewing = false;
@@ -694,8 +763,27 @@ export const handlePubSubWebhook = asyncHandler(async (req, res) => {
         default:
           console.log(`ℹ️ [Google Play RTDN] Unhandled notification type ${notificationType} (${typeLabel})`);
       }
-    } else {
-      console.warn(`⚠️ [Google Play RTDN] No local Entitlement record found for purchaseToken: ${purchaseToken}`);
+    }
+  }
+
+  // 1: ONE_TIME_PRODUCT_PURCHASED — grant a Premium pass / Boost pack the app never got verified.
+  const oneTime = notification.oneTimeProductNotification;
+  if (oneTime?.notificationType === 1 && oneTime.purchaseToken && !(await Entitlement.exists({ purchaseToken: oneTime.purchaseToken }))) {
+    try {
+      const verification = await googlePlayService.verifyProduct(notification.packageName, oneTime.sku, oneTime.purchaseToken);
+      const user = await findPurchaser(verification);
+      if (user && verification.purchaseState === 0) {
+        const result = await applyProduct({
+          user,
+          productId: oneTime.sku,
+          packageName: notification.packageName,
+          purchaseToken: oneTime.purchaseToken,
+          verification,
+        });
+        console.log(`✅ [Google Play RTDN] One-time ${oneTime.sku} for user ${user._id}:`, result.ok ? 'granted' : result.reason || result.message);
+      }
+    } catch (err) {
+      console.error('❌ [Google Play RTDN] Failed to process one-time purchase:', err.message);
     }
   }
 

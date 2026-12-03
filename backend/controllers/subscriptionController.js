@@ -321,8 +321,12 @@ export const getSubscriptionUsers = asyncHandler(async (req, res) => {
         isPremium: Boolean(txn.user?.isPremium) && !isExpired,
         isExpired: !txn.user?.isPremium || isExpired,
         gateway: txn.gateway || 'Google Play',
+        isTrial: /trial/i.test(txn.planName || ''),
       });
     }
+    // Rows show the latest purchase per user; keep the trial visible after autopay renews it.
+    // Transactions are newest-first, so the last trial seen is the user's first one.
+    if (/trial/i.test(txn.planName || '')) userSubMap.get(userId).trialStartDate = txn.createdAt;
   }
 
   // 2. Also include users who are currently marked isPremium: true in DB

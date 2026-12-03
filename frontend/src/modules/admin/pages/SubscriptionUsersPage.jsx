@@ -203,7 +203,17 @@ const SubscriptionUsersPage = () => {
                                         {/* Plan & Transaction ID */}
                                         <TableCell>
                                             <div>
-                                                <span className="text-xs font-bold text-zinc-900 block">{item.planName}</span>
+                                                <span className="text-xs font-bold text-zinc-900 flex items-center gap-1.5">
+                                                    {item.planName}
+                                                    {item.isTrial && (
+                                                        <span className="rounded bg-sky-100 text-sky-800 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide">Trial</span>
+                                                    )}
+                                                </span>
+                                                {!item.isTrial && item.trialStartDate && (
+                                                    <span className="text-[11px] font-semibold text-sky-700 block mt-0.5">
+                                                        Trial started {new Date(item.trialStartDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                                    </span>
+                                                )}
                                                 <span className="text-[11px] font-mono text-zinc-500 block mt-0.5">TXN: {txnId}</span>
                                             </div>
                                         </TableCell>

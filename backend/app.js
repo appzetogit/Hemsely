@@ -26,6 +26,7 @@ import fcmRoutes from './routes/fcmRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import mediaSyncRoutes from './routes/mediaSyncRoutes.js';
 import googlePlayRoutes from './routes/googlePlayRoutes.js';
+import googlePlayService from './services/googlePlayService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -243,6 +244,8 @@ app.get(['/api/health', '/health'], (req, res) => {
     success: true,
     message: 'Backend is running',
     timestamp: new Date().toISOString(),
+    // false = Play purchases can't be verified, so nobody gets Premium (run scripts/checkGooglePlay.js)
+    googlePlayBilling: googlePlayService.isConfigured(),
   });
 });
 
