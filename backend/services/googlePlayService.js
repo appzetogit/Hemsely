@@ -166,7 +166,7 @@ class GooglePlayService {
         productId: lineItem?.productId || subscriptionId,
         subscriptionState: data.subscriptionState || 'SUBSCRIPTION_STATE_ACTIVE',
         acknowledgementState: data.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED' ? 1 : 0,
-        autoRenewing: lineItem?.autoRenewingPlan?.autoRenewEnabled ?? true,
+        autoRenewing: Boolean(lineItem?.autoRenewingPlan?.autoRenewEnabled), // Google omits false fields in JSON
         expiryTimeMillis: String(expiryDate.getTime()),
         purchaseTimeMillis: String(data.startTime ? new Date(data.startTime).getTime() : Date.now()),
         obfuscatedExternalAccountId: data.externalAccountIdentifiers?.obfuscatedExternalAccountId,
