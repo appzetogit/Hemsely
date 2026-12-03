@@ -219,7 +219,7 @@ export const ChatScreen: React.FC = () => {
         id: replyToMessage._id,
         senderName:
           typeof replyToMessage.sender === 'object'
-            ? replyToMessage.sender.name || replyToMessage.sender.firstName
+            ? replyToMessage.sender?.name || replyToMessage.sender?.firstName
             : 'You',
         message: replyToMessage.message,
       };
@@ -469,7 +469,7 @@ export const ChatScreen: React.FC = () => {
               <Text style={styles.replyPreviewTitle}>
                 Replying to{' '}
                 {typeof replyToMessage.sender === 'object'
-                  ? replyToMessage.sender.firstName
+                  ? replyToMessage.sender?.firstName
                   : 'User'}
               </Text>
               <Text style={styles.replyPreviewDesc} numberOfLines={1}>

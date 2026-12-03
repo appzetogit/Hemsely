@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -91,8 +91,6 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
   onReport,
   onBlock,
 }) => {
-  const [photoIndex, setPhotoIndex] = useState(0);
-
   // Photos array extraction
   const photos = React.useMemo(() => {
     const list = getProfilePhotos(user);
@@ -101,18 +99,6 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
 
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
-
-  const nextPhoto = () => {
-    if (photoIndex < photos.length - 1) {
-      setPhotoIndex(photoIndex + 1);
-    }
-  };
-
-  const prevPhoto = () => {
-    if (photoIndex > 0) {
-      setPhotoIndex(photoIndex - 1);
-    }
-  };
 
   const panGesture = Gesture.Pan()
     .onUpdate((e) => {
@@ -203,7 +189,8 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
   const lookingFor = isValValid(user.relationshipGoal) ? user.relationshipGoal : null;
   const about = isValValid(user.bio) ? user.bio : '';
 
-  const extraPhotos = photos.length > 1 ? photos.slice(1, 4) : [];
+  // Main photo doesn't cycle on tap, so every other photo is listed below it
+  const extraPhotos = photos.slice(1);
   const prompts = Array.isArray((user as any).prompts)
     ? (user as any).prompts.filter(
         (p: any) => p && (p.question || p.text) && p.answer
@@ -277,21 +264,9 @@ export const DiscoveryProfileCard: React.FC<CardProps> = ({
         <Animated.View style={[styles.photoCardWrapper, cardStyle]}>
           <View style={styles.photoCard}>
             <FastImage
-              source={photoSource(photos[photoIndex] || photos[0])}
+              source={photoSource(photos[0])}
               style={styles.mainPhoto}
               resizeMode={FastImage.resizeMode.cover}
-            />
-
-            {/* Left / Right Tap zones for multiple photos */}
-            <TouchableOpacity
-              style={styles.tapZoneLeft}
-              onPress={prevPhoto}
-              activeOpacity={1}
-            />
-            <TouchableOpacity
-              style={styles.tapZoneRight}
-              onPress={nextPhoto}
-              activeOpacity={1}
             />
 
             {/* LIKE Stamp Overlay */}
@@ -648,40 +623,6 @@ const styles = StyleSheet.create({
   mainPhoto: {
     width: '100%',
     height: '100%',
-  },
-  dotsRow: {
-    position: 'absolute',
-    top: 12,
-    left: 14,
-    right: 14,
-    flexDirection: 'row',
-    gap: 6,
-    zIndex: 20,
-  },
-  dot: {
-    flex: 1,
-    height: 3.5,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.45)',
-  },
-  dotActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  tapZoneLeft: {
-    position: 'absolute',
-    left: 0,
-    top: 24,
-    bottom: 24,
-    width: '35%',
-    zIndex: 10,
-  },
-  tapZoneRight: {
-    position: 'absolute',
-    right: 0,
-    top: 24,
-    bottom: 24,
-    width: '65%',
-    zIndex: 10,
   },
   stamp: {
     position: 'absolute',

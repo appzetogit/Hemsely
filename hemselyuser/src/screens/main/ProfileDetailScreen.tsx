@@ -60,7 +60,6 @@ export const ProfileDetailScreen: React.FC = () => {
 
   const [user, setUser] = useState<UserProfile | null>(initialUser || null);
   const [loading, setLoading] = useState<boolean>(!initialUser);
-  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [liking, setLiking] = useState(false);
   const [liked, setLiked] = useState(false);
   const [isMatched, setIsMatched] = useState(false);
@@ -133,9 +132,7 @@ export const ProfileDetailScreen: React.FC = () => {
             {
               text: 'Message Now',
               onPress: () =>
-                navigation.navigate('ChatScreen', {
-                  user: { ...user, _id: userId },
-                }),
+                navigation.navigate('ChatScreen', { user: { ...user, _id: userId } }, { pop: true }),
             },
           ]
         );
@@ -238,44 +235,12 @@ export const ProfileDetailScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 120 }}
       >
-        {/* Photo Carousel */}
+        {/* Main Photo (other photos are listed in the Photos section below) */}
         <View style={styles.carouselContainer}>
           <Image
-            source={{ uri: photos[activePhotoIdx] || photos[0] }}
+            source={{ uri: photos[0] }}
             style={styles.carouselImage}
             resizeMode="cover"
-          />
-
-          {/* Dots Indicator */}
-          {photos.length > 1 && (
-            <View style={[styles.dotsRow, { top: insets.top + 60 }]}>
-              {photos.map((_, idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.dot,
-                    idx === activePhotoIdx ? styles.dotActive : null,
-                  ]}
-                />
-              ))}
-            </View>
-          )}
-
-          {/* Left / Right Nav Taps */}
-          <TouchableOpacity
-            style={styles.touchLeft}
-            activeOpacity={1}
-            onPress={() =>
-              activePhotoIdx > 0 && setActivePhotoIdx(activePhotoIdx - 1)
-            }
-          />
-          <TouchableOpacity
-            style={styles.touchRight}
-            activeOpacity={1}
-            onPress={() =>
-              activePhotoIdx < photos.length - 1 &&
-              setActivePhotoIdx(activePhotoIdx + 1)
-            }
           />
 
           {/* Back Button */}
@@ -513,44 +478,6 @@ export const ProfileDetailScreen: React.FC = () => {
                 />
               </Svg>
             </TouchableOpacity>
-
-            {/* Block Button */}
-            <TouchableOpacity
-              style={[styles.safetyCard, styles.safetyCardRed]}
-              activeOpacity={0.8}
-              onPress={() => setShowBlockModal(true)}
-            >
-              <View style={styles.safetyCardLeft}>
-                <View style={styles.safetyIconRed}>
-                  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                    <Circle cx="12" cy="12" r="10" stroke="#DC2626" strokeWidth="2" />
-                    <Line
-                      x1="4.93"
-                      y1="4.93"
-                      x2="19.07"
-                      y2="19.07"
-                      stroke="#DC2626"
-                      strokeWidth="2"
-                    />
-                  </Svg>
-                </View>
-                <View style={styles.safetyTextWrapper}>
-                  <Text style={styles.safetyTitleRed}>Block profile</Text>
-                  <Text style={styles.safetySub}>
-                    You won't see each other or be able to interact
-                  </Text>
-                </View>
-              </View>
-              <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                <Path
-                  d="M9 18l6-6-6-6"
-                  stroke="#FCA5A5"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </TouchableOpacity>
           </View>
         </View>
       </ScrollView>
@@ -573,10 +500,9 @@ export const ProfileDetailScreen: React.FC = () => {
             <TouchableOpacity
               style={styles.messageMatchBtn}
               activeOpacity={0.85}
+              // pop: return to the chat this profile was opened from instead of stacking a new one
               onPress={() =>
-                navigation.navigate('ChatScreen', {
-                  user: { ...user, _id: userId },
-                })
+                navigation.navigate('ChatScreen', { user: { ...user, _id: userId } }, { pop: true })
               }
             >
               <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
@@ -663,39 +589,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  dotsRow: {
-    position: 'absolute',
-    left: 20,
-    right: 20,
-    flexDirection: 'row',
-    gap: 6,
-    zIndex: 20,
-  },
-  dot: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.4)',
-  },
-  dotActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  touchLeft: {
-    position: 'absolute',
-    left: 0,
-    top: 60,
-    bottom: 0,
-    width: '40%',
-    zIndex: 10,
-  },
-  touchRight: {
-    position: 'absolute',
-    right: 0,
-    top: 60,
-    bottom: 0,
-    width: '40%',
-    zIndex: 10,
-  },
   backBtn: {
     position: 'absolute',
     left: 16,
@@ -706,6 +599,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 30,
+    // BackButton's circular variant adds a white border + shadow; Android draws that
+    // shadow through the translucent fill as an uneven ring, so match the ⋮ button.
+    borderWidth: 0,
+    elevation: 0,
+    shadowOpacity: 0,
   },
   safetyHeaderBtn: {
     position: 'absolute',
@@ -885,10 +783,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FDE68A',
   },
-  safetyCardRed: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FECACA',
-  },
   safetyCardLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -903,14 +797,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  safetyIconRed: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#FECACA',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   safetyTextWrapper: {
     flex: 1,
   },
@@ -918,11 +804,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#92400E',
-  },
-  safetyTitleRed: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#991B1B',
   },
   safetySub: {
     fontSize: 11,
@@ -1013,11 +894,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     paddingVertical: 14,
     borderRadius: 26,
-    elevation: 3,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.3,
-    shadowRadius: 5,
   },
   messageMatchText: {
     color: '#FFFFFF',

@@ -30,17 +30,10 @@ class SocketService {
       timeout: 10000,
     });
 
-    this.socket.on('connect', () => {
-      // Re-attach registered listeners to the new socket instance
-      this.listeners.forEach((callbacks, event) => {
-        callbacks.forEach((cb) => {
-          this.socket?.on(event, cb);
-        });
-      });
-    });
-
-    this.socket.on('disconnect', () => {
-      // disconnected
+    // Attach stored listeners once per new instance. Socket.io keeps them across its own
+    // auto-reconnects; re-adding them on every 'connect' duplicated each handler per reconnect.
+    this.listeners.forEach((callbacks, event) => {
+      callbacks.forEach((cb) => this.socket?.on(event, cb));
     });
 
     this.socket.on('connect_error', (error) => {
