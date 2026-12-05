@@ -11,6 +11,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Path } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
 import { useOnboardingStore } from '../../stores/onboardingStore';
+import { userService } from '../../services/userService';
 import { BackButton } from '../../components/BackButton';
 
 interface GoalOption {
@@ -50,6 +51,7 @@ export const RelationshipGoalsScreen: React.FC = () => {
   const handleNext = () => {
     if (!selected) return;
     setRelationshipGoal(selected);
+    userService.saveOnboardingStep({ relationshipGoal: selected });
     navigation.navigate('ReviewProfile');
   };
 

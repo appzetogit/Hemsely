@@ -508,8 +508,8 @@ const SelfieVerificationPage = () => {
                                                 <Icon className="w-3.5 h-3.5" />
                                                 {badge.label}
                                             </span>
-                                            {user.selfieStatus === 'rejected' && user.selfieRejectionReason && (
-                                                <p className="text-[10px] text-red-600 mt-1 max-w-[130px] truncate" title={user.selfieRejectionReason}>
+                                            {['rejected', 'pending'].includes(user.selfieStatus) && user.selfieRejectionReason && (
+                                                <p className={`text-[10px] mt-1 max-w-[130px] truncate ${user.selfieStatus === 'pending' ? 'text-amber-600' : 'text-red-600'}`} title={user.selfieRejectionReason}>
                                                     "{user.selfieRejectionReason}"
                                                 </p>
                                             )}

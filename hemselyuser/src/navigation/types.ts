@@ -9,7 +9,6 @@ export type RootStackParamList = {
   GenderSelection: undefined;
   AddPhotos: undefined;
   SelfieVerification: { fromProfile?: boolean } | undefined;
-  EnableLocation: undefined;
   Interests: { fromProfile?: boolean; selected?: string[] } | undefined;
   RelationshipGoals: undefined;
   ReviewProfile: undefined;

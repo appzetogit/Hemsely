@@ -30,8 +30,9 @@ export const SelfieVerificationScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'SelfieVerification'>>();
   const fromProfile = route.params?.fromProfile;
-  // From Edit Profile/Settings: return there; from onboarding: continue to EnableLocation
-  const goNext = () => (fromProfile ? navigation.goBack() : navigation.navigate('EnableLocation'));
+  // From Edit Profile/Settings: return there; from onboarding: continue to Interests
+  // (location permission is asked on Discovery after profile activation)
+  const goNext = () => (fromProfile ? navigation.goBack() : navigation.navigate('Interests'));
   const insets = useSafeAreaInsets();
   const { setSelfieUri } = useOnboardingStore();
   const { updateUser } = useAuthStore();
@@ -106,6 +107,7 @@ export const SelfieVerificationScreen: React.FC = () => {
         setResultStatus('rejected');
         updateUser({ isVerified: false, selfieStatus: 'rejected' });
         setErrorMessage(response.message || 'No face detected. Please retake in good lighting.');
+        if (response.genderMismatch) AppAlert.alert('Gender does not match', response.message);
       } else {
         // Pending manual admin review
         setResultStatus('pending');

@@ -17,6 +17,12 @@ export const userService = {
     return response.data;
   },
 
+  // Save one onboarding step to the server right away (fire-and-forget) so details aren't lost
+  // if the user drops off before "Activate". Profile stays incomplete until ReviewProfile.
+  saveOnboardingStep: (data: Record<string, unknown>) => {
+    apiClient.put('/users/me', { ...data, isProfileComplete: false }).catch(() => {});
+  },
+
   uploadProfilePicture: async (userId: string, imageUri: string) => {
     const formData = new FormData();
     formData.append('profilePicture', {
@@ -31,7 +37,8 @@ export const userService = {
     return response.data;
   },
 
-  uploadGalleryImages: async (userId: string, imageUris: string[]) => {
+  // replace=true swaps the whole gallery instead of appending (used by onboarding)
+  uploadGalleryImages: async (userId: string, imageUris: string[], replace = false) => {
     const formData = new FormData();
     imageUris.forEach((uri, idx) => {
       formData.append('galleryImages', {
@@ -41,7 +48,7 @@ export const userService = {
       } as any);
     });
 
-    const response = await apiClient.post(`/users/${userId}/gallery`, formData, {
+    const response = await apiClient.post(`/users/${userId}/gallery${replace ? '?replace=true' : ''}`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
     return response.data;

@@ -1,4 +1,4 @@
-import { RekognitionClient, CompareFacesCommand, DetectFacesCommand } from '@aws-sdk/client-rekognition';
+import { RekognitionClient, CompareFacesCommand, DetectFacesCommand, DetectModerationLabelsCommand } from '@aws-sdk/client-rekognition';
 import axios from 'axios';
 import fs from 'fs';
 import path from 'path';
@@ -74,6 +74,38 @@ export async function imageToBuffer(imageInput) {
     return null;
 }
 
+// Nudity / sexual content. Matches Rekognition's "Explicit", "Explicit Nudity", "Explicit Sexual
+// Activity", "Sexual Situations" and their children; "Non-Explicit Nudity" (e.g. shirtless) and
+// swimwear pass, those are normal dating-profile photos.
+const isExplicitLabel = (l) => /^explicit|sexual/i.test(l.Name || '') || /^explicit|sexual/i.test(l.ParentName || '');
+
+/**
+ * Returns the indexes of images that contain nude/sexual content.
+ * Fails open (returns []) when AWS keys are missing or Rekognition errors, so an AWS
+ * outage doesn't block every upload; admins still have the Moderation page.
+ *
+ * @param {Buffer[]} buffers
+ */
+export async function findExplicitImages(buffers) {
+    const accessKeyId = process.env.AWS_ACCESS_KEY_ID?.trim();
+    const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY?.trim();
+    if (!accessKeyId || !secretAccessKey) return [];
+
+    const client = new RekognitionClient({ region: process.env.AWS_REGION || 'us-east-1', credentials: { accessKeyId, secretAccessKey } });
+    const minConfidence = parseFloat(process.env.AWS_REKOGNITION_MIN_MODERATION_CONFIDENCE || '70');
+
+    const flagged = await Promise.all(buffers.map(async (bytes) => {
+        try {
+            const res = await client.send(new DetectModerationLabelsCommand({ Image: { Bytes: bytes }, MinConfidence: minConfidence }));
+            return (res.ModerationLabels || []).some(isExplicitLabel);
+        } catch (err) {
+            console.warn('[AWS Rekognition Moderation] Skipped check:', err.name, err.message);
+            return false;
+        }
+    }));
+    return flagged.flatMap((isExplicit, i) => (isExplicit ? [i] : []));
+}
+
 const isNoFaceError = (err) =>
     err?.name === 'InvalidParameterException' ||
     err?.name === 'InvalidImageFormatException' ||
@@ -91,12 +123,15 @@ const isNoFaceError = (err) =>
  *
  * @param {string|Buffer|Array<string|Buffer>} profilePhotoInputs - user's photos (url/path/buffer)
  * @param {string|Buffer} selfiePhotoInput - captured selfie (url/path/buffer)
+ * @param {string} [expectedGender] - user's profile gender ('male'|'female'); a confident
+ *   mismatch is rejected so the user can retake
  */
-export async function compareFacesWithAWS(profilePhotoInputs, selfiePhotoInput) {
+export async function compareFacesWithAWS(profilePhotoInputs, selfiePhotoInput, expectedGender) {
     const accessKeyId = process.env.AWS_ACCESS_KEY_ID?.trim();
     const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY?.trim();
     const region = process.env.AWS_REGION || 'us-east-1';
     const minSimilarity = parseFloat(process.env.AWS_REKOGNITION_MIN_SIMILARITY || '80');
+    const minGenderConfidence = parseFloat(process.env.AWS_REKOGNITION_MIN_GENDER_CONFIDENCE || '90');
 
     const selfieBuffer = await imageToBuffer(selfiePhotoInput);
     if (!selfieBuffer) {
@@ -115,7 +150,7 @@ export async function compareFacesWithAWS(profilePhotoInputs, selfiePhotoInput) 
         // 1. The selfie itself must show exactly one clear face
         let faces;
         try {
-            faces = (await client.send(new DetectFacesCommand({ Image: { Bytes: selfieBuffer } }))).FaceDetails || [];
+            faces = (await client.send(new DetectFacesCommand({ Image: { Bytes: selfieBuffer }, Attributes: ['GENDER'] }))).FaceDetails || [];
         } catch (err) {
             if (!isNoFaceError(err)) throw err;
             faces = [];
@@ -125,6 +160,20 @@ export async function compareFacesWithAWS(profilePhotoInputs, selfiePhotoInput) 
         }
         if (faces.length > 1) {
             return { success: true, verified: false, rejected: true, similarity: 0, isMock: false, message: 'More than one face detected. Please make sure only you are in the selfie.' };
+        }
+
+        // 1b. Selfie gender must match the profile gender. Only a confident (>= minGenderConfidence)
+        // mismatch rejects, so the user is told right away and can retake.
+        // ponytail: binary male/female only; 'other'/unset profiles skip this check.
+        const detected = faces[0].Gender;
+        if (
+            ['male', 'female'].includes(expectedGender) &&
+            detected?.Value &&
+            (detected.Confidence || 0) >= minGenderConfidence &&
+            detected.Value.toLowerCase() !== expectedGender
+        ) {
+            console.warn(`[AWS Rekognition Service] Gender mismatch: profile=${expectedGender}, selfie=${detected.Value} (${Math.round(detected.Confidence)}%)`);
+            return { success: true, verified: false, rejected: true, genderMismatch: true, detectedGender: detected.Value.toLowerCase(), similarity: 0, isMock: false, message: `Your selfie doesn't match the gender on your profile (${expectedGender}). Please take a clear selfie of yourself.` };
         }
 
         // 2. Compare against every profile/gallery photo, keep the best score

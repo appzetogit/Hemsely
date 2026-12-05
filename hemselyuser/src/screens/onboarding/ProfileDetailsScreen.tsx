@@ -16,6 +16,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Rect, Line } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
 import { useOnboardingStore } from '../../stores/onboardingStore';
+import { userService } from '../../services/userService';
 import { BackButton } from '../../components/BackButton';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
@@ -69,6 +70,7 @@ export const ProfileDetailsScreen: React.FC = () => {
 
     setError('');
     setProfileDetails(name.trim(), dob);
+    userService.saveOnboardingStep({ name: name.trim(), dob });
     navigation.navigate('GenderSelection');
   };
 

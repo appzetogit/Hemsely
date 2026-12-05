@@ -234,6 +234,9 @@ export const updateUserProfile = asyncHandler(async (req, res, next) => {
     });
   }
 
+  if (Array.isArray(updates.galleryImages)) {
+    updates.galleryImages = updates.galleryImages.slice(0, MAX_GALLERY_IMAGES);
+  }
   if (updates.bio !== undefined) {
     updates.bio = stripAllHtml(updates.bio);
   }
@@ -244,10 +247,12 @@ export const updateUserProfile = asyncHandler(async (req, res, next) => {
     }));
   }
 
-  // Completing onboarding (name/gender/interests present) always marks the profile
-  // complete. Otherwise respect whatever isProfileComplete value the client sent —
-  // it must be possible to explicitly set it back to false (e.g. pause/reset flows).
-  if (updates.firstName || req.body.gender || req.body.interests) {
+  // Name/gender/interests mark the profile complete, unless the client explicitly sent
+  // isProfileComplete — the app saves each onboarding step with isProfileComplete:false
+  // so partial details reach the server without letting the user skip the remaining steps.
+  // Once activated, never downgrade: a slow fire-and-forget step save landing after "Activate" must not undo it.
+  if (user.isProfileComplete) delete updates.isProfileComplete;
+  if (req.body.isProfileComplete === undefined && (updates.firstName || req.body.gender || req.body.interests)) {
     updates.isProfileComplete = true;
   }
 
@@ -409,7 +414,7 @@ export const verifySelfieAWS = asyncHandler(async (req, res, next) => {
 
   try {
     // Match the selfie against all of the user's photos via AWS Rekognition
-    const result = await compareFacesWithAWS(userPhotoInputs(user), selfieInput);
+    const result = await compareFacesWithAWS(userPhotoInputs(user), selfieInput, user.gender);
 
     if (result.verified) {
       user.isVerified = true;
@@ -441,6 +446,7 @@ export const verifySelfieAWS = asyncHandler(async (req, res, next) => {
           success: true,
           verified: false,
           noFaceDetected: Boolean(result.noFaceDetected),
+          genderMismatch: Boolean(result.genderMismatch),
           selfieStatus: 'rejected',
           similarity: result.similarity || 0,
           isMock: result.isMock,
@@ -490,6 +496,9 @@ export const verifySelfieAWS = asyncHandler(async (req, res, next) => {
 });
 
 
+// Profile picture + 5 gallery = 6 photos total, same as the app's photo grid
+const MAX_GALLERY_IMAGES = 5;
+
 // @desc Add gallery images
 // @route POST /api/users/:id/gallery
 // @access Private
@@ -517,12 +526,19 @@ export const addGalleryImages = asyncHandler(async (req, res, next) => {
     });
   }
 
-  req.files.forEach((file) => {
-    user.galleryImages.push({
-      url: file.path,
-      uploadedAt: new Date(),
+  // replace=true (onboarding) swaps the whole gallery so re-submitting doesn't duplicate photos
+  const base = req.query.replace === 'true' ? [] : user.galleryImages;
+  if (base.length + req.files.length > MAX_GALLERY_IMAGES) {
+    return res.status(400).json({
+      success: false,
+      message: `You can have at most ${MAX_GALLERY_IMAGES + 1} photos`,
     });
-  });
+  }
+
+  user.galleryImages = [
+    ...base,
+    ...req.files.map((file) => ({ url: file.path, uploadedAt: new Date() })),
+  ];
 
   await user.save();
 
@@ -649,6 +665,7 @@ export const getDiscoveryFeed = asyncHandler(async (req, res, next) => {
     isBanned: false,
     isPaused: { $ne: true },
     isActive: { $ne: false },
+    isProfileComplete: true, // half-finished onboarding (no name/photos) never shows in the feed
   };
 
   // Filter candidates who are interested in current user's gender (or haven't set restrictive preference)
@@ -666,15 +683,14 @@ export const getDiscoveryFeed = asyncHandler(async (req, res, next) => {
     ];
   }
 
-  // If client specified explicit gender preference in query, use it; otherwise fallback to profile setting
-  const targetInterest = (req.query.interestedIn && req.query.interestedIn.toLowerCase() !== 'both')
-    ? req.query.interestedIn.toLowerCase()
-    : null;
+  // Explicit filter from the client wins ('both' = no gender restriction); only when it's
+  // absent fall back to the profile's onboarding choice.
+  const targetInterest = req.query.interestedIn ? String(req.query.interestedIn).toLowerCase() : null;
 
-  if (targetInterest) {
+  if (targetInterest === 'male' || targetInterest === 'female') {
     const targetCapital = targetInterest.charAt(0).toUpperCase() + targetInterest.slice(1);
     query.gender = { $in: [targetInterest, targetCapital] };
-  } else if (Array.isArray(currentUser.interestedIn) && currentUser.interestedIn.length > 0 && !currentUser.interestedIn.some(g => String(g).toLowerCase() === 'both')) {
+  } else if (!targetInterest && Array.isArray(currentUser.interestedIn) && currentUser.interestedIn.length > 0 && !currentUser.interestedIn.some(g => String(g).toLowerCase() === 'both')) {
     const desired = currentUser.interestedIn.flatMap(g => {
       const lower = String(g).toLowerCase();
       return [lower, lower.charAt(0).toUpperCase() + lower.slice(1)];

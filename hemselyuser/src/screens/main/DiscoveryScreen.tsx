@@ -34,6 +34,7 @@ export const DiscoveryScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   // Filters State
   const [filtersVisible, setFiltersVisible] = useState(false);
@@ -59,10 +60,8 @@ export const DiscoveryScreen: React.FC = () => {
         const response = await matchService.getDiscoveryFeed({
           page: pageToLoad,
           limit: 15,
-          gender:
-            activeFilters.interestedIn && activeFilters.interestedIn !== 'Both'
-              ? activeFilters.interestedIn.toLowerCase()
-              : undefined,
+          // Always send it (incl. 'both') — omitted, the server falls back to the onboarding choice
+          gender: activeFilters.interestedIn?.toLowerCase(),
           distanceKm: activeFilters.distanceKm,
           minAge: activeFilters.minAge,
           maxAge: activeFilters.maxAge,
@@ -70,6 +69,7 @@ export const DiscoveryScreen: React.FC = () => {
           drinkingStatus: activeFilters.drinkingStatus,
         });
 
+        setLoadError(false);
         if (response && response.users) {
           const newUsers: UserProfile[] = response.users;
           if (reset) {
@@ -81,6 +81,8 @@ export const DiscoveryScreen: React.FC = () => {
         }
       } catch (err: any) {
         console.warn('[Discovery Fetch Error]:', err.message);
+        // Don't show "Not enough people" when the server just wasn't reachable
+        if (reset) setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -259,14 +261,16 @@ export const DiscoveryScreen: React.FC = () => {
           </View>
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyHeading}>
-              Not enough people in your area right now
+              {loadError
+                ? "Couldn't connect. Check your internet and try again."
+                : 'Not enough people in your area right now'}
             </Text>
             <TouchableOpacity
               style={styles.resetFilterBtn}
-              onPress={() => setFiltersVisible(true)}
+              onPress={() => (loadError ? fetchProfiles(1, filters, true) : setFiltersVisible(true))}
               activeOpacity={0.85}
             >
-              <Text style={styles.resetFilterText}>Reset filters</Text>
+              <Text style={styles.resetFilterText}>{loadError ? 'Try again' : 'Reset filters'}</Text>
             </TouchableOpacity>
           </View>
         </View>

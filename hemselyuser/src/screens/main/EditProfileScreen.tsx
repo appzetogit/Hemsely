@@ -165,9 +165,13 @@ export const EditProfileScreen: React.FC = () => {
             index === 0 ? up.user.profilePicture : up.user.galleryImages?.[up.user.galleryImages.length - 1]?.url;
           if (serverUrl) setPhotoAt(index, getFullMediaUrl(serverUrl));
         }
-      } catch {
+      } catch (err: any) {
         setPhotoAt(index, null);
-        AppAlert.alert('Error', 'Photo upload failed. Please try again.');
+        if (err?.data?.code === 'EXPLICIT_IMAGE') {
+          AppAlert.alert('Photo not allowed', err.data.message);
+        } else {
+          AppAlert.alert('Error', 'Photo upload failed. Please try again.');
+        }
       }
     } catch {
       // picker cancelled / failed

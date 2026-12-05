@@ -40,7 +40,7 @@ router.put('/:id', protect, updateProfileValidator, validate, updateUserProfile)
 router.post('/:id/request-delete-otp', protect, mongoIdParam('id'), validate, requestAccountDeletionOtp);
 router.delete('/:id', protect, mongoIdParam('id'), validate, deleteUserProfile);
 router.post('/:id/profile-picture', protect, mongoIdParam('id'), validate, uploadProfilePictureMiddleware.single('profilePicture'), uploadProfilePicture);
-router.post('/:id/gallery', protect, mongoIdParam('id'), validate, uploadGalleryImagesMiddleware.array('galleryImages', 10), addGalleryImages);
+router.post('/:id/gallery', protect, mongoIdParam('id'), validate, uploadGalleryImagesMiddleware.array('galleryImages', 5), addGalleryImages);
 router.post('/:id/selfie', protect, mongoIdParam('id'), validate, uploadSelfieMiddleware.single('selfie'), submitSelfie);
 router.post('/selfie-verify-aws', protect, selfieVerificationRateLimiter, uploadSelfieMiddleware.single('selfie'), verifySelfieAWS);
 

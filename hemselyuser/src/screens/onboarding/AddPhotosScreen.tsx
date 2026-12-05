@@ -174,6 +174,13 @@ export const AddPhotosScreen: React.FC = () => {
 
     setUploading(true);
     const userId = user?._id || user?.id;
+    // Photos the server refused as nude/sexual (EXPLICIT_IMAGE); other failures still let the user continue
+    const blocked: string[] = [];
+    const collectBlocked = (err: any, uris: string[]) => {
+      if (err?.data?.code === 'EXPLICIT_IMAGE') {
+        (err.data.rejectedIndexes || []).forEach((i: number) => uris[i] && blocked.push(uris[i]));
+      }
+    };
 
     try {
       // 1. Upload first photo as profile picture in background if authenticated
@@ -183,21 +190,32 @@ export const AddPhotosScreen: React.FC = () => {
           if (pRes?.user) {
             updateUser(pRes.user);
           }
-        } catch {
-          // Continue if background network failed; photo preserved in store
+        } catch (err) {
+          collectBlocked(err, [validPhotos[0]]);
         }
       }
 
       // 2. Upload remaining gallery photos
       if (userId && validPhotos.length > 1) {
         try {
-          const gRes = await userService.uploadGalleryImages(userId, validPhotos.slice(1));
+          const gRes = await userService.uploadGalleryImages(userId, validPhotos.slice(1), true);
           if (gRes?.user) {
             updateUser(gRes.user);
           }
-        } catch {
-          // Continue
+        } catch (err) {
+          collectBlocked(err, validPhotos.slice(1));
         }
+      }
+
+      if (blocked.length) {
+        const cleaned = photos.map((p) => (p && blocked.includes(p) ? null : p));
+        setLocalPhotos(cleaned);
+        setPhotos(cleaned);
+        AppAlert.alert(
+          'Photo not allowed',
+          'Nude or sexual photos are not allowed. We removed them — please add different photos.'
+        );
+        return;
       }
 
       setPhotos(photos);
@@ -226,7 +244,7 @@ export const AddPhotosScreen: React.FC = () => {
           Your first impression matters. Choose your best shots.
         </Text>
 
-        {/* 6 Photo Grid (3 rows x 2 cols) */}
+        {/* 6 Photo Grid (2 rows x 3 cols) */}
         <View style={styles.grid}>
           {photos.map((uri, idx) => (
             <View key={idx} style={styles.slotContainer}>

@@ -12,6 +12,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Svg, { Path, Rect, Circle, Line } from 'react-native-svg';
 import { RootStackParamList } from '../../navigation/types';
 import { useOnboardingStore } from '../../stores/onboardingStore';
+import { userService } from '../../services/userService';
 import { BackButton } from '../../components/BackButton';
 
 interface InterestItem {
@@ -164,6 +165,7 @@ export const InterestsScreen: React.FC = () => {
       return;
     }
     setInterests(selected);
+    userService.saveOnboardingStep({ interests: selected });
     navigation.navigate('RelationshipGoals');
   };
 
@@ -171,7 +173,7 @@ export const InterestsScreen: React.FC = () => {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {/* Top Bar with Back Button */}
       <View style={styles.topBar}>
-        <BackButton fallbackRoute="EnableLocation" />
+        <BackButton fallbackRoute="SelfieVerification" />
       </View>
 
       {/* Main Content */}

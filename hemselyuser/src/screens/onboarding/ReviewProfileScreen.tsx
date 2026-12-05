@@ -18,6 +18,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { userService } from '../../services/userService';
 import { BackButton } from '../../components/BackButton';
 import { getFullMediaUrl, DEFAULT_AVATAR } from '../../config/env';
+import { AppAlert } from '@components/AppAlert';
 
 const pencilIcon = require('../../assets/icons/pencil.png');
 
@@ -95,11 +96,8 @@ export const ReviewProfileScreen: React.FC = () => {
         routes: [{ name: 'MainTabs' }],
       });
     } catch {
-      updateUser({ isProfileComplete: true });
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'MainTabs' }],
-      });
+      // Don't enter the app with an unsaved profile — server would have no name/gender/etc.
+      AppAlert.alert('Could not save profile', 'Please check your internet connection and try again.');
     } finally {
       setFinalizing(false);
     }

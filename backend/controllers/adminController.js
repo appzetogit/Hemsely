@@ -29,6 +29,10 @@ export const getModerationUsers = asyncHandler(async (req, res) => {
     ];
   }
 
+  if (['male', 'female'].includes(req.query.gender)) {
+    query.gender = req.query.gender;
+  }
+
   const [users, totalUsers] = await Promise.all([
     User.find(query)
       .select(

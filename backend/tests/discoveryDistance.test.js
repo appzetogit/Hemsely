@@ -23,12 +23,12 @@ const feed = (userId, distanceKm) =>
   });
 
 test('"Whole country" (3500 km) reaches every corner of India; "World" adds the rest', async () => {
-  const me = await User.create({ phoneNumber: '9100000000', firstName: 'me', location: at(PLACES.delhi) });
+  const me = await User.create({ phoneNumber: '9100000000', firstName: 'me', isProfileComplete: true, location: at(PLACES.delhi) });
   let n = 1;
   for (const [name, coords] of Object.entries(PLACES)) {
-    if (name !== 'delhi') await User.create({ phoneNumber: `91000000${10 + n++}`, firstName: name, location: at(coords) });
+    if (name !== 'delhi') await User.create({ phoneNumber: `91000000${10 + n++}`, firstName: name, isProfileComplete: true, location: at(coords) });
   }
-  await User.create({ phoneNumber: '9100000099', firstName: 'noLocation' });
+  await User.create({ phoneNumber: '9100000099', firstName: 'noLocation', isProfileComplete: true });
 
   expect(await feed(me._id, 3500)).toEqual(['bhuj', 'dubai', 'kanyakumari', 'kibithu', 'leh', 'portBlair']);
   expect(await feed(me._id, 20040)).toEqual(

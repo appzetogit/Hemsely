@@ -403,6 +403,7 @@ const UsersPage = () => {
     const [users, setUsers] = useState([]);
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
+    const [gender, setGender] = useState('');
     const [page, setPage] = useState(1);
     const [pagination, setPagination] = useState({ page: 1, totalPages: 1, totalUsers: 0 });
     const [loading, setLoading] = useState(true);
@@ -431,6 +432,9 @@ const UsersPage = () => {
             if (debouncedSearch) {
                 queryParams.append('search', debouncedSearch);
             }
+            if (gender) {
+                queryParams.append('gender', gender);
+            }
 
             const { data, ok } = await adminApi.get(`/admin/users?${queryParams.toString()}`);
             if (ok && data.success) {
@@ -449,7 +453,7 @@ const UsersPage = () => {
     useEffect(() => {
         fetchUsers();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, debouncedSearch]);
+    }, [page, debouncedSearch, gender]);
 
     const handleToggleStatus = async (user, fieldName, newValue) => {
         setStatusSaving(true);
@@ -555,28 +559,40 @@ const UsersPage = () => {
                         className="w-full pl-10 pr-4 py-2.5 bg-white border border-zinc-200 rounded-xl text-sm outline-none focus:border-zinc-400 focus:ring-1 focus:ring-zinc-400 transition-all shadow-sm"
                     />
                 </div>
+                <div className="flex gap-1 p-1 bg-white border border-zinc-200 rounded-xl shadow-sm self-start">
+                    {[['', 'All'], ['male', 'Male'], ['female', 'Female']].map(([value, label]) => (
+                        <button
+                            key={label}
+                            type="button"
+                            onClick={() => { setGender(value); setPage(1); }}
+                            className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${gender === value ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-100'}`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
             </div>
 
             {/* Summary KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="rounded-xl bg-white shadow-sm border border-zinc-200 px-5 py-5 flex items-center justify-between">
+            <div className="grid grid-cols-3 gap-3 max-w-2xl">
+                <div className="rounded-xl bg-white shadow-sm border border-zinc-200 px-4 py-2.5 flex items-center justify-between">
                     <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Total Users</p>
-                        <p className="text-2xl font-medium text-zinc-900 mt-1 leading-none">{pagination.totalUsers}</p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Total Users</p>
+                        <p className="text-lg font-medium text-zinc-900 mt-1 leading-none">{pagination.totalUsers}</p>
                     </div>
                 </div>
 
-                <div className="rounded-xl bg-white shadow-sm border border-zinc-200 px-5 py-5 flex items-center justify-between">
+                <div className="rounded-xl bg-white shadow-sm border border-zinc-200 px-4 py-2.5 flex items-center justify-between">
                     <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Current Page</p>
-                        <p className="text-2xl font-medium text-zinc-900 mt-1 leading-none">{pagination.page}</p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Current Page</p>
+                        <p className="text-lg font-medium text-zinc-900 mt-1 leading-none">{pagination.page}</p>
                     </div>
                 </div>
 
-                <div className="rounded-xl bg-white shadow-sm border border-zinc-200 px-5 py-5 flex items-center justify-between">
+                <div className="rounded-xl bg-white shadow-sm border border-zinc-200 px-4 py-2.5 flex items-center justify-between">
                     <div>
-                        <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Total Pages</p>
-                        <p className="text-2xl font-medium text-zinc-900 mt-1 leading-none">{pagination.totalPages}</p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Total Pages</p>
+                        <p className="text-lg font-medium text-zinc-900 mt-1 leading-none">{pagination.totalPages}</p>
                     </div>
                 </div>
             </div>

@@ -57,6 +57,13 @@ const connectDB = async () => {
   console.error('❌ MONGODB CONNECTION ERROR DIAGNOSIS');
   console.error('Could not connect to any servers in your MongoDB cluster.');
   console.error('======================================================\n');
+
+  // Mongoose only auto-reconnects after a first successful connect. Without this, one failed
+  // attempt at startup (DNS/network blip) leaves the server up with no DB: every request
+  // that touches the DB hangs 10s (buffer timeout) and the app shows "Network Error".
+  console.warn('🔁 Retrying MongoDB connection in 5s...');
+  await new Promise((r) => setTimeout(r, 5000));
+  return connectDB();
 };
 
 export default connectDB;

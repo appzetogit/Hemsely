@@ -16,7 +16,6 @@ import { ProfileDetailsScreen } from '../screens/onboarding/ProfileDetailsScreen
 import { GenderSelectionScreen } from '../screens/onboarding/GenderSelectionScreen';
 import { AddPhotosScreen } from '../screens/onboarding/AddPhotosScreen';
 import { SelfieVerificationScreen } from '../screens/onboarding/SelfieVerificationScreen';
-import { EnableLocationScreen } from '../screens/onboarding/EnableLocationScreen';
 import { InterestsScreen } from '../screens/onboarding/InterestsScreen';
 import { RelationshipGoalsScreen } from '../screens/onboarding/RelationshipGoalsScreen';
 import { ReviewProfileScreen } from '../screens/onboarding/ReviewProfileScreen';
@@ -116,7 +115,6 @@ export const AppNavigator: React.FC = () => {
         <Stack.Screen name="GenderSelection" component={GenderSelectionScreen} />
         <Stack.Screen name="AddPhotos" component={AddPhotosScreen} />
         <Stack.Screen name="SelfieVerification" component={SelfieVerificationScreen} />
-        <Stack.Screen name="EnableLocation" component={EnableLocationScreen} />
         <Stack.Screen name="Interests" component={InterestsScreen} />
         <Stack.Screen name="RelationshipGoals" component={RelationshipGoalsScreen} />
         <Stack.Screen name="ReviewProfile" component={ReviewProfileScreen} />

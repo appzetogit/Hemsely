@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import { compressImage } from './imageOptimizer.js';
+import { findExplicitImages } from '../services/awsRekognitionService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,7 +147,8 @@ export function uploadToLocal(buffer, options = {}) {
 // Memory Storage Engine for Multer
 const memoryStorage = multer.memoryStorage();
 
-export const createLocalUploadMiddleware = (folder, isMultiple = false, fieldName = 'file', maxCount = 10) => {
+// moderate: reject nude/sexual images (AWS Rekognition) before anything is written to disk or synced
+export const createLocalUploadMiddleware = (folder, isMultiple = false, fieldName = 'file', maxCount = 10, moderate = false) => {
   const upload = multer({
     storage: memoryStorage,
     limits: { fileSize: 10 * 1024 * 1024 },
@@ -166,6 +168,20 @@ export const createLocalUploadMiddleware = (folder, isMultiple = false, fieldNam
       if (err) return next(err);
 
       try {
+        const files = isMultiple ? req.files || [] : req.file ? [req.file] : [];
+        const images = files.filter((f) => f.mimetype.startsWith('image/'));
+        if (moderate && images.length) {
+          const flagged = await findExplicitImages(images.map((f) => f.buffer));
+          if (flagged.length) {
+            return res.status(400).json({
+              success: false,
+              code: 'EXPLICIT_IMAGE',
+              message: 'Nude or sexual photos are not allowed. Please choose a different photo.',
+              rejectedIndexes: flagged.map((i) => files.indexOf(images[i])),
+            });
+          }
+        }
+
         if (!isMultiple && req.file) {
           const result = await uploadToLocal(req.file.buffer, { folder });
           req.file.path = result.path;

@@ -2,14 +2,15 @@ import { createLocalUploadMiddleware, uploadToLocal } from '../utils/localStorag
 
 export { uploadToLocal };
 
+// Profile + gallery photos are checked for nude/sexual content before saving
 export const uploadProfilePicture = {
-  single: (fieldName = 'profilePicture') => createLocalUploadMiddleware('hemsely/profiles', false, fieldName),
-  array: (fieldName = 'profilePicture', maxCount = 10) => createLocalUploadMiddleware('hemsely/profiles', true, fieldName, maxCount),
+  single: (fieldName = 'profilePicture') => createLocalUploadMiddleware('hemsely/profiles', false, fieldName, 1, true),
+  array: (fieldName = 'profilePicture', maxCount = 10) => createLocalUploadMiddleware('hemsely/profiles', true, fieldName, maxCount, true),
 };
 
 export const uploadGalleryImages = {
-  single: (fieldName = 'galleryImages') => createLocalUploadMiddleware('hemsely/profiles', false, fieldName),
-  array: (fieldName = 'galleryImages', maxCount = 10) => createLocalUploadMiddleware('hemsely/profiles', true, fieldName, maxCount),
+  single: (fieldName = 'galleryImages') => createLocalUploadMiddleware('hemsely/profiles', false, fieldName, 1, true),
+  array: (fieldName = 'galleryImages', maxCount = 10) => createLocalUploadMiddleware('hemsely/profiles', true, fieldName, maxCount, true),
 };
 
 export const uploadChatImage = {

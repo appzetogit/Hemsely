@@ -10,6 +10,7 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../../navigation/types';
 import { useOnboardingStore } from '../../stores/onboardingStore';
+import { userService } from '../../services/userService';
 import { BackButton } from '../../components/BackButton';
 
 interface GenderButtonProps {
@@ -74,7 +75,10 @@ export const GenderSelectionScreen: React.FC = () => {
       return;
     }
 
-    setGenderDetails(userGender.toLowerCase(), interestedIn.map((g) => g.toLowerCase()));
+    const gender = userGender.toLowerCase();
+    const wants = interestedIn.map((g) => g.toLowerCase());
+    setGenderDetails(gender, wants);
+    userService.saveOnboardingStep({ gender, interestedIn: wants });
     navigation.navigate('AddPhotos');
   };
 
